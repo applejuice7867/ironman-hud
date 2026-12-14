@@ -101,6 +101,45 @@ html, body {
   box-shadow: none !important;
 }
 
+/* Native Android APK: keep WebView completely transparent over GLSurfaceView Camera2 */
+html.native-android,
+html.native-android body,
+#app-root.native-android,
+#app-root.native-android .viewport-shell,
+#app-root.native-android .viewport-stage,
+#app-root.native-android #passthrough-canvas {
+  background: transparent !important;
+}
+
+#app-root.native-android #passthrough-canvas {
+  display: none !important;
+}
+
+.vr-cam-prompt {
+  display: none;
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 95;
+  padding: 10px 18px;
+  border-radius: 99px;
+  border: 1px solid rgba(56, 189, 248, 0.7);
+  background: rgba(8, 16, 28, 0.88);
+  backdrop-filter: blur(12px);
+  color: #e0f2fe;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.55);
+}
+
+#app-root.mode-vr .vr-cam-prompt.visible {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
 /* ============================================================================
    TOP COMMAND BAR
    ============================================================================ */
@@ -708,15 +747,16 @@ html, body {
   left: 50%;
   transform: translateX(-50%);
   z-index: 90;
-  background: rgba(8, 12, 18, 0.72);
+  background: rgba(8, 12, 18, 0.82);
   backdrop-filter: blur(12px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
+  border: 1px solid rgba(255, 255, 255, 0.2);
   border-radius: 99px;
-  padding: 4px 8px;
+  padding: 5px 10px;
   gap: 6px;
   align-items: center;
-  opacity: 0.35;
+  opacity: 0.88;
   transition: opacity 0.2s ease;
+  max-width: 96vw;
 }
 
 .vr-floating-controls:hover,

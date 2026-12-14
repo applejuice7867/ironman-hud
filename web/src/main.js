@@ -126,6 +126,15 @@ window.AetherHudReceive = {
     store.state.telemetry.pipeline = 'Native Camera2 + GLES3 OES';
     store.emit(['telemetry']);
   },
+  onNativeCamerasReady(activeId) {
+    store.state.camera.active = true;
+    store.state.camera.usingSynthetic = false;
+    if (activeId) store.state.camera.selectedDeviceId = String(activeId);
+    passthrough.refreshCameras();
+  },
+  onNativeCameraStatus(msg, isError) {
+    if (msg) store.showToast(msg, isError ? 'error' : 'info');
+  },
   importPresetCode(code) {
     try {
       store.importPresetText(code);
@@ -560,13 +569,23 @@ function bindWidgetInspectorEvents(sel) {
 }
 
 function updateCameraDropdowns() {
-  const devs = store.state.camera.devices;
+  const devs = store.state.camera.devices || [];
   const selId = store.state.camera.selectedDeviceId;
-  const optionsHtml = [
-    `<option value="__sim__" ${!store.state.camera.active ? 'selected' : ''}>Synthetic AR Room (Preview)</option>`,
-    `<option value="" ${store.state.camera.active && !selId ? 'selected' : ''}>Auto Rear / Primary Camera</option>`,
-    ...devs.map((d) => `<option value="${d.deviceId}" ${d.deviceId === selId && store.state.camera.active ? 'selected' : ''}>${d.label}</option>`)
-  ].join('');
+  const isNative = store.state.isNativeAndroid;
+
+  let optionsHtml = '';
+  if (isNative) {
+    optionsHtml = devs.length
+      ? devs.map((d) => `<option value="${d.deviceId}" ${d.deviceId === selId ? 'selected' : ''}>${d.label}</option>`).join('')
+      : `<option value="0" selected>Rear Primary Camera</option>`;
+  } else {
+    optionsHtml = [
+      `<option value="__sim__" ${!store.state.camera.active ? 'selected' : ''}>Synthetic AR Room</option>`,
+      `<option value="__rear__" ${store.state.camera.active && !selId && store.state.camera.facingMode !== 'user' ? 'selected' : ''}>Rear Camera (Auto)</option>`,
+      `<option value="__front__" ${store.state.camera.active && !selId && store.state.camera.facingMode === 'user' ? 'selected' : ''}>Front Camera (Auto)</option>`,
+      ...devs.map((d) => `<option value="${d.deviceId}" ${d.deviceId === selId && store.state.camera.active ? 'selected' : ''}>${d.label}</option>`)
+    ].join('');
+  }
   if (cameraSelectEl) cameraSelectEl.innerHTML = optionsHtml;
   if (vrCameraSelectEl) vrCameraSelectEl.innerHTML = optionsHtml;
 }
@@ -659,11 +678,20 @@ async function exitCardboardVrMode() {
 
 function syncShellState(changedKeys) {
   const s = store.state;
+  const isNative = s.isNativeAndroid;
+  document.documentElement.classList.toggle('native-android', isNative);
+  appRoot.classList.toggle('native-android', isNative);
   appRoot.classList.toggle('mode-vr', s.mode === 'vr');
   const isCardboard = s.mode === 'vr' || s.studioPreview === 'cardboard';
   viewportStage.classList.toggle('cardboard-active', isCardboard);
   viewportStage.classList.toggle('hud-hidden-by-gesture', s.hudHiddenByGesture);
   if (gridGuidesEl) gridGuidesEl.style.display = s.showGridGuides && s.mode === 'studio' ? 'block' : 'none';
+
+  // Show tappable camera start banner in Web VR mode if camera is not yet streaming
+  const camPrompt = document.getElementById('vr-cam-prompt');
+  if (camPrompt) {
+    camPrompt.classList.toggle('visible', s.mode === 'vr' && !isNative && !s.camera.active);
+  }
 
   // Active preset pill highlight
   document.querySelectorAll('[data-load-preset]').forEach((btn) => {
@@ -734,6 +762,13 @@ document.getElementById('btn-share')?.addEventListener('click', openShareModal);
 document.getElementById('btn-launch-vr')?.addEventListener('click', enterCardboardVrMode);
 document.getElementById('btn-exit-vr')?.addEventListener('click', exitCardboardVrMode);
 document.getElementById('btn-vr-share')?.addEventListener('click', openShareModal);
+document.getElementById('btn-vr-cam')?.addEventListener('click', () => {
+  if (!store.state.camera.active) passthrough.startCamera();
+  else passthrough.switchNextCamera();
+});
+document.getElementById('vr-cam-prompt')?.addEventListener('click', () => {
+  passthrough.startCamera();
+});
 document.getElementById('btn-vr-preset')?.addEventListener('click', () => {
   const keys = Object.keys(BUILTIN_PRESETS);
   const next = keys[(keys.indexOf(store.state.preset.theme) + 1) % keys.length];
@@ -809,7 +844,12 @@ passthrough.start();
 visionGesture.start();
 syncShellState(['*']);
 
-// On mobile auto-entry, automatically start rear camera passthrough
+if (store.state.isNativeAndroid && window.AetherNative?.updateOptics) {
+  const o = store.state.preset.optics;
+  try { window.AetherNative.updateOptics(o.k1, o.k2, o.ipdOffset, o.fovZoom, o.vignette); } catch (_) {}
+}
+
+// On mobile web auto-entry, automatically request rear camera passthrough
 if (store.state.mode === 'vr' && !store.state.isNativeAndroid) {
-  passthrough.startCamera();
+  passthrough.startCamera('__rear__');
 }

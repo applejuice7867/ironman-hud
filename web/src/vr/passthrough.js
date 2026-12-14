@@ -1,12 +1,12 @@
 /**
  * AETHER HUD — Ultra-Low-Latency WebGL2 Google Cardboard Stereo Passthrough Engine
  *
- * Minimizes camera-to-photon latency on web by:
- *  1. Requesting `desynchronized: true`, `antialias: false`, `powerPreference: 'high-performance'`
- *  2. Using HTMLVideoElement.requestVideoFrameCallback() (RVFC) to draw immediately on frame arrival
- *  3. Executing single-pass dual-eye Brown-Conrady barrel distortion (k1, k2) on GPU
- *  4. Allowing fast camera lens selection (rear wide, ultrawide, telephoto, front) & 480p@120 / 720p@60
- *  5. Handing off seamlessly to Native Android Camera2 + OpenGL ES 3.0 OES surface (<25ms) when in app
+ * Mobile reliability & low-latency optimizations:
+ *  1. Attaches hidden playsinline <video> to DOM so iOS Safari & Android Chrome never pause decoding
+ *  2. 3-tier getUserMedia constraint fallback (avoids OverconstrainedError on phones)
+ *  3. WebGL2 `desynchronized: true` + single-pass Brown-Conrady barrel distortion (k1, k2)
+ *  4. RVFC lockstep rendering with automatic rAF watchdog so frames never stall
+ *  5. Seamless handoff to Native Android Camera2 + OpenGL ES 3.0 OES surface (<25ms)
  */
 
 const VERT_SRC = `#version 300 es
@@ -29,7 +29,7 @@ uniform float u_k2;        // Brown-Conrady radial k2
 uniform float u_zoom;      // FOV zoom
 uniform float u_ipd;       // normalized horizontal eye convergence offset
 uniform float u_vignette;  // circular lens edge softening
-uniform float u_aspect;    // viewport aspect / source aspect ratio correction
+uniform float u_aspect;    // viewport aspect
 
 void main() {
   vec2 uv = v_uv;
@@ -45,7 +45,6 @@ void main() {
     }
   }
 
-  // Flip Y for HTML video/canvas texture coordinates
   vec2 centered = vec2(uv.x, 1.0 - uv.y) * 2.0 - 1.0;
   centered.x += eyeSign * u_ipd;
 
@@ -59,7 +58,6 @@ void main() {
     vec2 warped = (centered * distort) / max(0.5, u_zoom);
     sampleUv = warped * 0.5 + 0.5;
 
-    // Circular lens vignette matching Google Cardboard v2 optics
     float dist = length(centered);
     edgeMask = 1.0 - smoothstep(1.06 - u_vignette * 0.45, 1.18, dist);
   } else {
@@ -80,10 +78,27 @@ export class PassthroughEngine {
   constructor(store, canvasEl) {
     this.store = store;
     this.canvas = canvasEl;
+
+    // Attach hidden playsinline video element to DOM so iOS Safari & Android Chrome decode hardware frames
     this.video = document.createElement('video');
     this.video.playsInline = true;
     this.video.muted = true;
     this.video.autoplay = true;
+    this.video.setAttribute('playsinline', '');
+    this.video.setAttribute('webkit-playsinline', '');
+    this.video.setAttribute('muted', '');
+    this.video.setAttribute('autoplay', '');
+    Object.assign(this.video.style, {
+      position: 'fixed',
+      width: '2px',
+      height: '2px',
+      top: '0',
+      left: '0',
+      opacity: '0.001',
+      pointerEvents: 'none',
+      zIndex: '-1'
+    });
+    document.body.appendChild(this.video);
 
     // Synthetic AR room scene for desktop preview when no webcam is active
     this.simCanvas = document.createElement('canvas');
@@ -100,14 +115,21 @@ export class PassthroughEngine {
     this.frameCount = 0;
     this.lastFpsCheck = performance.now();
     this._lastTelemetryEmit = 0;
+    this._lastRvfcNow = 0;
 
     this._initWebGL();
+
+    if (navigator.mediaDevices?.addEventListener) {
+      navigator.mediaDevices.addEventListener('devicechange', () => this.refreshCameras());
+    }
   }
 
   _initWebGL() {
-    // If inside Native Android Cardboard app, leave canvas transparent so Native GLES3 Camera2 shows underneath
     if (this.store.state.isNativeAndroid) {
       this.canvas.style.background = 'transparent';
+      this.store.state.camera.active = true;
+      this.store.state.camera.usingSynthetic = false;
+      this.store.state.camera.label = 'Native Camera2 GLES3';
       return;
     }
 
@@ -137,7 +159,6 @@ export class PassthroughEngine {
     gl.useProgram(prog);
     this.program = prog;
 
-    // Fullscreen quad
     const buf = gl.createBuffer();
     gl.bindBuffer(gl.ARRAY_BUFFER, buf);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
@@ -145,7 +166,6 @@ export class PassthroughEngine {
     gl.enableVertexAttribArray(loc);
     gl.vertexAttribPointer(loc, 2, gl.FLOAT, false, 0, 0);
 
-    // Dynamic camera texture
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
@@ -171,18 +191,21 @@ export class PassthroughEngine {
   }
 
   getActiveSourceElement() {
-    if (this.store.state.camera.active && this.video.readyState >= 2) {
+    if (this.store.state.camera.active && this.video.readyState >= 2 && this.video.videoWidth > 0) {
       return this.video;
     }
     return this.simCanvas;
   }
 
   async refreshCameras() {
-    // Native Android camera enumeration
     if (window.AetherNative?.listCamerasJson) {
       try {
         const list = JSON.parse(window.AetherNative.listCamerasJson());
         this.store.state.camera.devices = list;
+        if (!this.store.state.camera.selectedDeviceId && list.length) {
+          this.store.state.camera.selectedDeviceId = list[0].deviceId;
+          this.store.state.camera.label = list[0].label;
+        }
         this.store.emit(['camera']);
         return list;
       } catch (_) {}
@@ -195,7 +218,7 @@ export class PassthroughEngine {
         .filter((d) => d.kind === 'videoinput')
         .map((d, idx) => ({
           deviceId: d.deviceId,
-          label: d.label || `Camera ${idx + 1} (${idx === 0 ? 'Primary / Rear' : 'Secondary'})`
+          label: d.label || `Camera ${idx + 1} (${idx === 0 ? 'Rear / Primary' : 'Front / Secondary'})`
         }));
       this.store.state.camera.devices = cams;
       this.store.emit(['camera']);
@@ -209,11 +232,14 @@ export class PassthroughEngine {
     // Native Android camera switch
     if (window.AetherNative?.selectCamera) {
       try {
-        window.AetherNative.selectCamera(deviceId || '0');
+        const targetId = deviceId && deviceId !== '__rear__' && deviceId !== '__front__' ? deviceId : '0';
+        window.AetherNative.selectCamera(targetId);
         this.store.state.camera.active = true;
         this.store.state.camera.usingSynthetic = false;
-        this.store.state.camera.selectedDeviceId = deviceId || '0';
-        this.store.state.camera.label = `Native Camera2 #${deviceId || '0'}`;
+        this.store.state.camera.selectedDeviceId = targetId;
+        const match = this.store.state.camera.devices.find((d) => d.deviceId === targetId);
+        this.store.state.camera.label = match?.label || `Native Camera2 #${targetId}`;
+        this.store.showToast(`Camera: ${this.store.state.camera.label}`);
         this.store.emit(['camera']);
         return true;
       } catch (_) {}
@@ -221,7 +247,7 @@ export class PassthroughEngine {
 
     if (!navigator.mediaDevices?.getUserMedia) {
       this.store.state.camera.error = 'Camera API requires HTTPS or localhost';
-      this.store.showToast('Camera API unavailable here — using Synthetic AR Room', 'error');
+      this.store.showToast('Camera API requires HTTPS — using Synthetic AR Room', 'error');
       this.store.emit(['camera']);
       return false;
     }
@@ -236,47 +262,89 @@ export class PassthroughEngine {
     };
     const dims = resMap[opt.resolution] || resMap['720p'];
 
-    const videoConstraints = {
+    if (deviceId === '__rear__') {
+      this.store.state.camera.facingMode = 'environment';
+      deviceId = '';
+    } else if (deviceId === '__front__') {
+      this.store.state.camera.facingMode = 'user';
+      deviceId = '';
+    }
+
+    // 3-tier constraint fallback so mobile browsers never fail with OverconstrainedError
+    const primaryVideo = {
       width: { ideal: dims.w },
       height: { ideal: dims.h },
-      frameRate: { ideal: opt.targetFps || 60, min: 30 }
+      frameRate: { ideal: opt.targetFps || 60 }
     };
-
     if (deviceId) {
-      videoConstraints.deviceId = { exact: deviceId };
+      primaryVideo.deviceId = { exact: deviceId };
     } else {
-      videoConstraints.facingMode = { ideal: this.store.state.camera.facingMode || 'environment' };
+      primaryVideo.facingMode = { ideal: this.store.state.camera.facingMode || 'environment' };
+    }
+
+    const attempts = [
+      { video: primaryVideo, audio: false },
+      { video: { facingMode: { ideal: this.store.state.camera.facingMode || 'environment' } }, audio: false },
+      { video: true, audio: false }
+    ];
+
+    let stream = null;
+    let lastErr = null;
+    for (const constraints of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (err) {
+        lastErr = err;
+        // Don't retry if user explicitly denied permission
+        if (err?.name === 'NotAllowedError' || err?.name === 'SecurityError') break;
+      }
+    }
+
+    if (!stream) {
+      this.store.state.camera.active = false;
+      this.store.state.camera.usingSynthetic = true;
+      this.store.state.camera.error = lastErr?.message || 'Camera permission denied';
+      this.store.showToast(`Tap Enable Camera (${lastErr?.name || 'Blocked'})`, 'error');
+      this.store.emit(['camera']);
+      return false;
     }
 
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: videoConstraints,
-        audio: false
-      });
-
       this.stream = stream;
       this.video.srcObject = stream;
       await this.video.play();
 
+      // Wait briefly for first decoded frame dimensions on mobile browsers
+      if (!this.video.videoWidth) {
+        await new Promise((resolve) => {
+          const onMeta = () => { this.video.removeEventListener('loadeddata', onMeta); resolve(); };
+          this.video.addEventListener('loadeddata', onMeta, { once: true });
+          setTimeout(resolve, 600);
+        });
+      }
+
       const track = stream.getVideoTracks()[0];
       const settings = track.getSettings?.() || {};
 
+      // Now that permission is granted, enumerateDevices reveals ALL phone cameras & real labels!
       await this.refreshCameras();
 
       this.store.state.camera.active = true;
       this.store.state.camera.usingSynthetic = false;
       this.store.state.camera.selectedDeviceId = settings.deviceId || deviceId || '';
       this.store.state.camera.label = track.label || 'Live Passthrough Camera';
-      this.store.state.camera.width = settings.width || dims.w;
-      this.store.state.camera.height = settings.height || dims.h;
+      this.store.state.camera.width = settings.width || this.video.videoWidth || dims.w;
+      this.store.state.camera.height = settings.height || this.video.videoHeight || dims.h;
       this.store.state.camera.error = null;
+      this._lastRvfcNow = 0;
       this.store.showToast(`Camera live: ${this.store.state.camera.label}`);
       this.store.emit(['camera']);
 
-      // Hook RVFC for lockstep minimal-latency delivery
       if ('requestVideoFrameCallback' in this.video) {
         const onVideoFrame = (now, metadata) => {
           if (!this.running || !this.store.state.camera.active) return;
+          this._lastRvfcNow = now;
           const captureDelta = metadata.captureTime
             ? Math.max(8, Math.min(120, now - metadata.captureTime))
             : Math.max(12, (metadata.expectedDisplayTime || now) - (metadata.presentationTime || now) + 32);
@@ -291,14 +359,15 @@ export class PassthroughEngine {
     } catch (err) {
       this.store.state.camera.active = false;
       this.store.state.camera.usingSynthetic = true;
-      this.store.state.camera.error = err.message || 'Camera permission denied';
-      this.store.showToast(`Camera unavailable (${err.name}): Synthetic AR Room active`, 'error');
+      this.store.state.camera.error = err.message || 'Video playback failed';
+      this.store.showToast(`Camera playback error: ${err.name}`, 'error');
       this.store.emit(['camera']);
       return false;
     }
   }
 
   stopCamera() {
+    if (this.store.state.isNativeAndroid) return;
     if (this.stream) {
       this.stream.getTracks().forEach((t) => t.stop());
       this.stream = null;
@@ -312,14 +381,14 @@ export class PassthroughEngine {
 
   async switchNextCamera() {
     const devs = await this.refreshCameras();
-    if (!devs.length) {
-      this.store.state.camera.facingMode =
-        this.store.state.camera.facingMode === 'environment' ? 'user' : 'environment';
-      return this.startCamera();
+    if (devs.length > 1) {
+      const curIdx = devs.findIndex((d) => d.deviceId === this.store.state.camera.selectedDeviceId);
+      const next = devs[(curIdx + 1) % devs.length];
+      return this.startCamera(next.deviceId);
     }
-    const curIdx = devs.findIndex((d) => d.deviceId === this.store.state.camera.selectedDeviceId);
-    const next = devs[(curIdx + 1) % devs.length];
-    return this.startCamera(next.deviceId);
+    this.store.state.camera.facingMode =
+      this.store.state.camera.facingMode === 'environment' ? 'user' : 'environment';
+    return this.startCamera();
   }
 
   start() {
@@ -327,9 +396,12 @@ export class PassthroughEngine {
     this.running = true;
     const loop = (now) => {
       if (!this.running) return;
-      // When RVFC is driving a live video stream, skip duplicate rAF draws
-      const rvfcDriving = this.store.state.camera.active && 'requestVideoFrameCallback' in this.video;
-      if (!rvfcDriving) {
+      // Only skip rAF draw if RVFC actively delivered a frame within the last 100ms
+      const rvfcHealthy =
+        this.store.state.camera.active &&
+        this._lastRvfcNow > 0 &&
+        now - this._lastRvfcNow < 100;
+      if (!rvfcHealthy) {
         this._renderFrame(now);
       }
       requestAnimationFrame(loop);
@@ -350,7 +422,6 @@ export class PassthroughEngine {
     const swayX = Math.sin(t) * 14;
     const swayY = Math.cos(t * 0.7) * 7;
 
-    // Realistic evening robotics lab / studio backdrop with depth lighting
     const bg = ctx.createLinearGradient(0, 0, 0, h);
     bg.addColorStop(0, '#0f1724');
     bg.addColorStop(0.55, '#192434');
@@ -358,7 +429,6 @@ export class PassthroughEngine {
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, w, h);
 
-    // Architectural window with warm sunset/city glow on right
     const winGrad = ctx.createLinearGradient(w * 0.62, 40, w * 0.94, h * 0.56);
     winGrad.addColorStop(0, '#2c4c6e');
     winGrad.addColorStop(0.55, '#466a88');
@@ -369,7 +439,6 @@ export class PassthroughEngine {
     ctx.lineWidth = 8;
     ctx.strokeRect(w * 0.64 + swayX * 0.4, 48 + swayY * 0.4, w * 0.28, h * 0.44);
 
-    // Desk surface in perspective
     ctx.fillStyle = '#1e2733';
     ctx.beginPath();
     ctx.moveTo(0, h * 0.68 + swayY);
@@ -379,11 +448,9 @@ export class PassthroughEngine {
     ctx.closePath();
     ctx.fill();
 
-    // Desk edge highlight
     ctx.fillStyle = 'rgba(255,255,255,0.08)';
     ctx.fillRect(0, h * 0.68 + swayY, w, 2);
 
-    // Ultrawide Workstation Monitor (detected by Edge-CV!)
     const mx = w * 0.20 + swayX;
     const my = h * 0.27 + swayY;
     const mw = w * 0.30;
@@ -396,7 +463,6 @@ export class PassthroughEngine {
     ctx.fillStyle = scrGrad;
     ctx.fillRect(mx, my, mw, mh);
 
-    // Subtle schematic lines on workstation screen
     ctx.strokeStyle = 'rgba(125, 211, 252, 0.55)';
     ctx.lineWidth = 2;
     ctx.beginPath();
@@ -405,12 +471,10 @@ export class PassthroughEngine {
     ctx.fillStyle = 'rgba(224, 242, 254, 0.7)';
     ctx.fillRect(mx + 18, my + 20, 74, 6);
     ctx.fillRect(mx + 18, my + 34, 52, 5);
-    // Monitor stand
     ctx.fillStyle = '#121821';
     ctx.fillRect(mx + mw * 0.44, my + mh + 6, mw * 0.12, 42);
     ctx.fillRect(mx + mw * 0.34, my + mh + 44, mw * 0.32, 10);
 
-    // Warm Ceramic Coffee Mug (detected by Edge-CV!)
     const cx = w * 0.62 + swayX * 1.15;
     const cy = h * 0.58 + swayY * 1.1;
     ctx.fillStyle = '#d97736';
@@ -423,7 +487,6 @@ export class PassthroughEngine {
     ctx.fillStyle = '#f3a464';
     ctx.fillRect(cx + 6, cy + 4, 12, 56);
 
-    // Indoor Plant on Left (detected by Edge-CV!)
     const px = w * 0.08 + swayX * 0.8;
     const py = h * 0.52 + swayY * 0.8;
     ctx.fillStyle = '#334155';
