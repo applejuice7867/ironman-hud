@@ -1,0 +1,287 @@
+package com.aetherhud.vr;
+
+import android.Manifest;
+import android.annotation.SuppressLint;
+import android.app.Activity;
+import android.content.Context;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.content.pm.PackageManager;
+import android.graphics.Color;
+import android.graphics.SurfaceTexture;
+import android.net.Uri;
+import android.opengl.GLSurfaceView;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Bundle;
+import android.provider.Settings;
+import android.view.Display;
+import android.view.View;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
+import android.view.WindowManager;
+import android.webkit.JavascriptInterface;
+import android.webkit.PermissionRequest;
+import android.webkit.WebChromeClient;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.widget.FrameLayout;
+import java.util.Locale;
+import org.json.JSONObject;
+
+/**
+ * AETHER HUD Native Android Cardboard VR Host Activity.
+ *
+ * Layer 0 (Bottom): GLSurfaceView rendering Camera2 -> SurfaceTexture -> GL_TEXTURE_EXTERNAL_OES
+ *                   with Brown-Conrady stereo barrel distortion (~18-28ms total latency).
+ * Layer 1 (Top):    Transparent hardware-accelerated WebView rendering the exact same
+ *                   customizable AETHER HUD widgets & AETHER1:... text presets from the Web Studio.
+ */
+public class MainActivity extends Activity {
+
+    private static final int REQ_PERMS = 1001;
+
+    private GLSurfaceView glView;
+    private WebView hudWebView;
+    private CardboardGLRenderer glRenderer;
+    private Camera2LowLatencyController cameraController;
+    private SurfaceTexture pendingSurfaceTexture;
+    private SharedPreferences prefs;
+
+    @SuppressLint("SetJavaScriptEnabled")
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        requestHighestRefreshRate();
+
+        prefs = getSharedPreferences("aether_hud_prefs", Context.MODE_PRIVATE);
+        cameraController = new Camera2LowLatencyController(this);
+
+        FrameLayout root = new FrameLayout(this);
+        root.setBackgroundColor(Color.BLACK);
+
+        // Layer 0: Native OpenGL ES 3.0 Low-Latency Stereo Camera Passthrough
+        glView = new GLSurfaceView(this);
+        glView.setEGLContextClientVersion(3);
+        glRenderer = new CardboardGLRenderer(
+            st -> {
+                pendingSurfaceTexture = st;
+                runOnUiThread(this::tryOpenCamera);
+            },
+            (latencyMs, fps) -> runOnUiThread(() -> {
+                if (hudWebView != null) {
+                    String js = String.format(
+                        Locale.US,
+                        "window.AetherHudReceive && window.AetherHudReceive.updateNativeLatency(%.1f, %.1f);",
+                        latencyMs,
+                        fps
+                    );
+                    hudWebView.evaluateJavascript(js, null);
+                }
+            })
+        );
+        glView.setRenderer(glRenderer);
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        root.addView(
+            glView,
+            new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        );
+
+        // Layer 1: Transparent Hardware-Accelerated Customizable HUD Overlay
+        hudWebView = new WebView(this);
+        hudWebView.setBackgroundColor(Color.TRANSPARENT);
+        hudWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        hudWebView.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                runOnUiThread(() -> request.grant(request.getResources()));
+            }
+        });
+
+        WebSettings settings = hudWebView.getSettings();
+        settings.setJavaScriptEnabled(true);
+        settings.setDomStorageEnabled(true);
+        settings.setMediaPlaybackRequiresUserGesture(false);
+        settings.setAllowFileAccess(true);
+        settings.setCacheMode(WebSettings.LOAD_DEFAULT);
+
+        hudWebView.addJavascriptInterface(new NativeHudBridge(), "AetherNative");
+        hudWebView.loadUrl("file:///android_asset/hud/index.html?mode=vr&native=1");
+
+        root.addView(
+            hudWebView,
+            new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT
+            )
+        );
+
+        setContentView(root);
+        enableImmersiveFullscreen();
+
+        HudNotificationListener.callback = (app, title, body) -> runOnUiThread(() -> {
+            if (hudWebView != null) {
+                String js = "window.AetherHudReceive && window.AetherHudReceive.pushNotification("
+                    + JSONObject.quote(app) + ","
+                    + JSONObject.quote(title) + ","
+                    + JSONObject.quote(body) + ");";
+                hudWebView.evaluateJavascript(js, null);
+            }
+        });
+
+        if (!hasCameraPermission()) {
+            requestPermissions(
+                new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO},
+                REQ_PERMS
+            );
+        }
+    }
+
+    private void requestHighestRefreshRate() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Display display = getDisplay();
+            if (display == null) return;
+            Display.Mode bestMode = null;
+            for (Display.Mode m : display.getSupportedModes()) {
+                if (bestMode == null || m.getRefreshRate() > bestMode.getRefreshRate()) {
+                    bestMode = m;
+                }
+            }
+            if (bestMode != null) {
+                WindowManager.LayoutParams lp = getWindow().getAttributes();
+                lp.preferredDisplayModeId = bestMode.getModeId();
+                getWindow().setAttributes(lp);
+            }
+        }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void enableImmersiveFullscreen() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            WindowInsetsController ctrl = getWindow().getInsetsController();
+            if (ctrl != null) {
+                ctrl.hide(WindowInsets.Type.statusBars() | WindowInsets.Type.navigationBars());
+                ctrl.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+            }
+        } else {
+            getWindow().getDecorView().setSystemUiVisibility(
+                View.SYSTEM_UI_FLAG_IMMERSIVE_STICKY
+                    | View.SYSTEM_UI_FLAG_FULLSCREEN
+                    | View.SYSTEM_UI_FLAG_HIDE_NAVIGATION
+                    | View.SYSTEM_UI_FLAG_LAYOUT_STABLE
+                    | View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+            );
+        }
+    }
+
+    private boolean hasCameraPermission() {
+        return checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void tryOpenCamera() {
+        if (pendingSurfaceTexture == null || !hasCameraPermission()) return;
+        String savedCam = prefs.getString("selected_camera_id", "0");
+        cameraController.openCamera(savedCam != null ? savedCam : "0", pendingSurfaceTexture);
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        if (requestCode == REQ_PERMS && hasCameraPermission()) {
+            tryOpenCamera();
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (glView != null) glView.onResume();
+        enableImmersiveFullscreen();
+        tryOpenCamera();
+    }
+
+    @Override
+    protected void onPause() {
+        cameraController.stop();
+        if (glView != null) glView.onPause();
+        super.onPause();
+    }
+
+    @Override
+    protected void onDestroy() {
+        HudNotificationListener.callback = null;
+        super.onDestroy();
+    }
+
+    public class NativeHudBridge {
+
+        @JavascriptInterface
+        public String listCamerasJson() {
+            return cameraController.listCamerasJson();
+        }
+
+        @JavascriptInterface
+        public void selectCamera(String cameraId) {
+            prefs.edit().putString("selected_camera_id", cameraId).apply();
+            runOnUiThread(() -> cameraController.switchCamera(cameraId));
+        }
+
+        @JavascriptInterface
+        public void updateOptics(float k1, float k2, float ipdOffset, float fovZoom, float vignette) {
+            glRenderer.k1 = k1;
+            glRenderer.k2 = k2;
+            glRenderer.ipdOffset = ipdOffset;
+            glRenderer.fovZoom = fovZoom;
+            glRenderer.vignette = vignette;
+        }
+
+        @JavascriptInterface
+        public String getBatteryJson() {
+            try {
+                BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
+                int level = bm != null ? bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) : 85;
+                boolean charging = bm != null && bm.isCharging();
+                JSONObject obj = new JSONObject();
+                obj.put("level", (level >= 0 && level <= 100) ? level : 85);
+                obj.put("charging", charging);
+                return obj.toString();
+            } catch (Exception e) {
+                return "{\"level\":85,\"charging\":false}";
+            }
+        }
+
+        @JavascriptInterface
+        public void savePreset(String code) {
+            prefs.edit().putString("saved_preset_code", code).apply();
+        }
+
+        @JavascriptInterface
+        public String getSavedPreset() {
+            String s = prefs.getString("saved_preset_code", "");
+            return s != null ? s : "";
+        }
+
+        @JavascriptInterface
+        public void sendSms(String recipient, String message) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_SENDTO, Uri.parse("smsto:" + Uri.encode(recipient)));
+                intent.putExtra("sms_body", message);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void openNotificationSettings() {
+            try {
+                Intent intent = new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS);
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception ignored) {}
+        }
+    }
+}
