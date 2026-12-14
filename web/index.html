@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>AETHER HUD — Customizable Cardboard AR HUD Studio & Passthrough Platform</title>
+  <meta name="description" content="Immensely customizable Iron Man, Halo, Modern, and Liquid Glass HUD platform with text copy/paste presets, WebGL2 Google Cardboard camera passthrough, gesture controls, image recognition, and built-in AI." />
+  <meta name="theme-color" content="#090b0f" />
+  <link rel="manifest" href="./manifest.json" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="./src/styles/studio.css" />
+  <link rel="stylesheet" href="./src/styles/hud-themes.css" />
+</head>
+<body>
+  <div id="app-root">
+    <!-- TOP COMMAND BAR (Desktop Studio Mode) -->
+    <header class="studio-topbar">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">◈</div>
+        <div class="brand-title">
+          <h1>AETHER HUD</h1>
+          <span>Spatial Cardboard Studio</span>
+        </div>
+      </div>
+
+      <div class="topbar-center">
+        <div class="preset-pill-group" role="group" aria-label="HUD Presets">
+          <button type="button" class="preset-pill active" data-load-preset="ironman">Iron Man</button>
+          <button type="button" class="preset-pill" data-load-preset="halo">Halo MJOLNIR</button>
+          <button type="button" class="preset-pill" data-load-preset="modern">Modern</button>
+          <button type="button" class="preset-pill" data-load-preset="liquidglass">Liquid Glass</button>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <button type="button" class="btn btn-icon" id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
+        <button type="button" class="btn btn-icon" id="btn-redo" title="Redo (Ctrl+Shift+Z)">↷</button>
+        <button type="button" class="btn" id="btn-share">Copy / Paste Preset</button>
+        <button type="button" class="btn btn-vr" id="btn-launch-vr">Cardboard VR Mode</button>
+      </div>
+    </header>
+
+    <!-- MAIN WORKSPACE -->
+    <main class="studio-workspace">
+      <!-- LEFT PANEL: Widget Catalog & Layer Stack -->
+      <aside class="studio-left">
+        <div class="panel-tabs">
+          <button type="button" class="panel-tab active" data-left-tab="widgets">Add Widgets</button>
+          <button type="button" class="panel-tab" data-left-tab="layers">Layers</button>
+        </div>
+        <div class="panel-scroll" id="left-panel-body"></div>
+      </aside>
+
+      <!-- CENTER VIEWPORT: Live Passthrough & Stereo HUD Stage -->
+      <section class="viewport-shell">
+        <div class="viewport-toolbar">
+          <div class="toolbar-group">
+            <button type="button" class="btn btn-sm active-toggle" id="btn-preview-single">Single View</button>
+            <button type="button" class="btn btn-sm" id="btn-preview-cardboard">Cardboard Stereo</button>
+            <button type="button" class="btn btn-sm" id="btn-toggle-grid">Grid</button>
+          </div>
+
+          <div class="toolbar-group">
+            <select id="camera-select" class="select" style="width:auto;max-width:210px;height:26px;padding:2px 8px;font-size:11px" aria-label="Select Camera"></select>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-enable-cam">Toggle Camera</button>
+            <span class="status-chip" id="latency-chip"><span class="status-dot"></span> 19ms · 60 FPS</span>
+          </div>
+        </div>
+
+        <div class="viewport-stage" id="viewport-stage">
+          <canvas id="passthrough-canvas"></canvas>
+          <div class="stage-grid-guides" id="stage-grid-guides" style="display:none"></div>
+          <canvas id="vision-overlay-canvas"></canvas>
+
+          <div class="hud-eyes-container">
+            <div class="hud-eye eye-left">
+              <div class="hud-eye-inner" id="hud-eye-left"></div>
+            </div>
+            <div class="hud-eye eye-right">
+              <div class="hud-eye-inner" id="hud-eye-right"></div>
+            </div>
+          </div>
+
+          <div class="cardboard-divider"></div>
+          <div class="gesture-banner" id="gesture-banner">GESTURE READY</div>
+        </div>
+      </section>
+
+      <!-- RIGHT PANEL: Inspector (Object / Style / Cardboard Optics) -->
+      <aside class="studio-right">
+        <div class="panel-tabs">
+          <button type="button" class="panel-tab active" data-right-tab="widget">Object</button>
+          <button type="button" class="panel-tab" data-right-tab="theme">Theme &amp; Sim</button>
+          <button type="button" class="panel-tab" data-right-tab="optics">Optics &amp; ms</button>
+        </div>
+        <div class="panel-scroll" id="right-panel-body"></div>
+      </aside>
+    </main>
+
+    <!-- BOTTOM GESTURE TEST & HINT BAR -->
+    <footer class="studio-bottombar">
+      <div class="gesture-sim-bar">
+        <span style="font-weight:600;color:var(--studio-text)">Test Gestures:</span>
+        <button type="button" class="btn btn-sm" data-sim-gesture="PINCH_TAP">👌 Pinch / Air-Tap</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="SWIPE_LEFT">👈 Swipe Left</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="SWIPE_RIGHT">👉 Swipe Right</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="OPEN_PALM">🖐 Open Palm (AI)</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="FIST_HIDE">✊ Fist (Hide HUD)</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="PEACE_SCAN">✌ Peace (Scan)</button>
+      </div>
+      <div>Drag widgets to move · Drag corner to resize · Desktop = Studio · Phone = Cardboard VR</div>
+    </footer>
+
+    <!-- MOBILE VR MODE FLOATING BAR -->
+    <div class="vr-floating-controls" id="vr-floating-controls">
+      <button type="button" class="btn btn-sm" id="btn-exit-vr">Studio</button>
+      <button type="button" class="btn btn-sm" id="btn-vr-preset">Preset</button>
+      <select id="vr-camera-select" class="select" style="width:130px;height:26px;padding:2px 6px;font-size:11px"></select>
+      <button type="button" class="btn btn-sm btn-primary" id="btn-vr-share">Paste Code</button>
+    </div>
+
+    <!-- TEXT-BASED COPY & PASTE PRESET SHARE MODAL -->
+    <div class="modal-backdrop" id="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
+      <div class="modal-card">
+        <div class="modal-header">
+          <h2 id="share-modal-title">Copy &amp; Paste Preset Sharing (AETHER1)</h2>
+          <button type="button" class="btn btn-sm btn-ghost" id="btn-close-share">✕</button>
+        </div>
+        <div class="modal-body">
+          <div class="field-row">
+            <label class="field-label">
+              <span>Your Shareable Preset Code</span>
+              <code id="share-code-stats">CRC-16 verified</code>
+            </label>
+            <textarea class="textarea" id="share-export-text" readonly></textarea>
+            <div style="display:flex;gap:8px;margin-top:4px">
+              <button type="button" class="btn btn-primary" style="flex:1" id="btn-copy-preset-text">Copy Text Code</button>
+              <button type="button" class="btn" id="btn-copy-preset-url">Copy Direct Link</button>
+            </div>
+          </div>
+
+          <hr style="border:none;border-top:1px solid var(--studio-border)" />
+
+          <div class="field-row">
+            <label class="field-label">
+              <span>Paste Someone Else's Preset Code (or Raw JSON)</span>
+            </label>
+            <textarea class="textarea" id="share-import-text" placeholder="Paste AETHER1:... code or share URL here to instantly apply their HUD layout, style, widgets, and Cardboard optics..."></textarea>
+            <div id="share-import-error" style="color:#fca5a5;font-size:11px;min-height:14px"></div>
+            <button type="button" class="btn btn-vr" id="btn-apply-import">Apply Pasted Preset</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="toast" id="toast-el"></div>
+  </div>
+
+  <script type="module" src="./src/main.js"></script>
+</body>
+</html>
