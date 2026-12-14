@@ -7,8 +7,10 @@ import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.SurfaceTexture;
+import android.hardware.display.DisplayManager;
 import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.BatteryManager;
@@ -16,6 +18,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.provider.Settings;
 import android.view.Display;
+import android.view.Surface;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
@@ -34,9 +37,8 @@ import org.json.JSONObject;
  * AETHER HUD Native Android Cardboard VR Host Activity.
  *
  * Layer 0 (Bottom): GLSurfaceView rendering Camera2 -> SurfaceTexture -> GL_TEXTURE_EXTERNAL_OES
- *                   with Brown-Conrady stereo barrel distortion (~18-28ms total latency).
- * Layer 1 (Top):    Transparent hardware-accelerated WebView rendering the exact same
- *                   customizable AETHER HUD widgets & AETHER1:... text presets from the Web Studio.
+ *                   with automatic display-rotation compensation and Brown-Conrady stereo warp.
+ * Layer 1 (Top):    Transparent hardware-accelerated WebView rendering customizable HUD widgets.
  */
 public class MainActivity extends Activity {
 
@@ -46,6 +48,8 @@ public class MainActivity extends Activity {
     private WebView hudWebView;
     private CardboardGLRenderer glRenderer;
     private Camera2LowLatencyController cameraController;
+    private DisplayManager displayManager;
+    private DisplayManager.DisplayListener displayListener;
     private SurfaceTexture pendingSurfaceTexture;
     private SharedPreferences prefs;
     private boolean pageLoaded = false;
@@ -55,13 +59,23 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        try {
+            getWindow().setSustainedPerformanceMode(true);
+        } catch (Exception ignored) {}
         requestHighestRefreshRate();
 
         prefs = getSharedPreferences("aether_hud_prefs", Context.MODE_PRIVATE);
         cameraController = new Camera2LowLatencyController(this, new Camera2LowLatencyController.StatusCallback() {
             @Override
-            public void onCameraOpened(String cameraId, String label) {
+            public void onCameraOpened(String cameraId, String label, int sensorOrientation, boolean isFront, boolean realtimeClock, int targetFps) {
+                if (glRenderer != null) {
+                    glRenderer.sensorOrientationDeg = sensorOrientation;
+                    glRenderer.isFrontCamera = isFront;
+                    glRenderer.realtimeTimestampClock = realtimeClock;
+                }
                 runOnUiThread(() -> {
+                    syncDisplayRotation();
+                    if (glView != null) glView.requestRender();
                     notifyHudCamerasReady(cameraId);
                     notifyHudStatus("Camera live: " + label, false);
                 });
@@ -76,7 +90,7 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        // Layer 0: Native OpenGL ES 2.0 Low-Latency Stereo Camera Passthrough
+        // Layer 0: Native OpenGL ES 2.0 Low-Latency Stereo Camera Passthrough (event-driven WHEN_DIRTY)
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(2);
         glView.setEGLConfigChooser(8, 8, 8, 8, 0, 0);
@@ -97,8 +111,15 @@ public class MainActivity extends Activity {
                 }
             })
         );
+        glRenderer.manualRotationOffsetDeg = prefs.getInt("camera_rot_offset_deg", 0);
+        glRenderer.setOnFrameAvailableNotify(() -> {
+            if (glView != null) glView.requestRender();
+        });
+        syncDisplayRotation();
+
         glView.setRenderer(glRenderer);
-        glView.setRenderMode(GLSurfaceView.RENDERMODE_CONTINUOUSLY);
+        // CRITICAL for <50ms latency: draw immediately on camera frame arrival instead of waiting on continuous vsync polling!
+        glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
         root.addView(
             glView,
             new FrameLayout.LayoutParams(
@@ -146,6 +167,19 @@ public class MainActivity extends Activity {
         setContentView(root);
         enableImmersiveFullscreen();
 
+        // Listen for ROTATION_90 <-> ROTATION_270 flips (inserting phone either way into Cardboard)
+        displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
+        displayListener = new DisplayManager.DisplayListener() {
+            @Override public void onDisplayAdded(int displayId) {}
+            @Override public void onDisplayRemoved(int displayId) {}
+            @Override public void onDisplayChanged(int displayId) {
+                syncDisplayRotation();
+            }
+        };
+        if (displayManager != null) {
+            displayManager.registerDisplayListener(displayListener, null);
+        }
+
         HudNotificationListener.callback = (app, title, body) -> runOnUiThread(() -> {
             if (hudWebView != null && pageLoaded) {
                 String js = "window.AetherHudReceive && window.AetherHudReceive.pushNotification("
@@ -162,6 +196,34 @@ public class MainActivity extends Activity {
                 REQ_PERMS
             );
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private void syncDisplayRotation() {
+        if (glRenderer == null) return;
+        int rot = Surface.ROTATION_90;
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Display d = getDisplay();
+            if (d != null) rot = d.getRotation();
+        } else {
+            Display d = getWindowManager().getDefaultDisplay();
+            if (d != null) rot = d.getRotation();
+        }
+        int deg = 90;
+        switch (rot) {
+            case Surface.ROTATION_0:   deg = 0;   break;
+            case Surface.ROTATION_90:  deg = 90;  break;
+            case Surface.ROTATION_180: deg = 180; break;
+            case Surface.ROTATION_270: deg = 270; break;
+        }
+        glRenderer.displayRotationDeg = deg;
+    }
+
+    @Override
+    public void onConfigurationChanged(Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        syncDisplayRotation();
+        enableImmersiveFullscreen();
     }
 
     private void notifyHudCamerasReady(String activeId) {
@@ -240,6 +302,7 @@ public class MainActivity extends Activity {
     @Override
     protected void onResume() {
         super.onResume();
+        syncDisplayRotation();
         if (glView != null) glView.onResume();
         enableImmersiveFullscreen();
         tryOpenCamera();
@@ -255,6 +318,9 @@ public class MainActivity extends Activity {
     @Override
     protected void onDestroy() {
         HudNotificationListener.callback = null;
+        if (displayManager != null && displayListener != null) {
+            displayManager.unregisterDisplayListener(displayListener);
+        }
         super.onDestroy();
     }
 
@@ -272,12 +338,27 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public int rotateCamera90() {
+            int next = (glRenderer.manualRotationOffsetDeg + 90) % 360;
+            glRenderer.manualRotationOffsetDeg = next;
+            prefs.edit().putInt("camera_rot_offset_deg", next).apply();
+            if (glView != null) glView.requestRender();
+            return next;
+        }
+
+        @JavascriptInterface
         public void updateOptics(float k1, float k2, float ipdOffset, float fovZoom, float vignette) {
             glRenderer.k1 = k1;
             glRenderer.k2 = k2;
             glRenderer.ipdOffset = ipdOffset;
             glRenderer.fovZoom = fovZoom;
             glRenderer.vignette = vignette;
+            if (glView != null) glView.requestRender();
+        }
+
+        @JavascriptInterface
+        public void setUltraFastMode(boolean ultraFast) {
+            runOnUiThread(() -> cameraController.setUltraFastResolution(ultraFast));
         }
 
         @JavascriptInterface
