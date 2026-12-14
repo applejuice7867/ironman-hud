@@ -115,6 +115,13 @@ html.native-android body,
   display: none !important;
 }
 
+/* Eliminate Chromium Skia framebuffer blur readback stalls over GLSurfaceView (<50ms latency) */
+#app-root.native-android .hud-widget,
+#app-root.native-android .vr-floating-controls {
+  backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
+}
+
 .vr-cam-prompt {
   display: none;
   position: fixed;

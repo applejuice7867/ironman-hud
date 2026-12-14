@@ -17,9 +17,9 @@ import javax.microedition.khronos.opengles.GL10;
 /**
  * Universal zero-copy OpenGL ES 2.0 dual-eye Google Cardboard passthrough renderer.
  *
- * Uses GL_OES_EGL_image_external (supported on 100% of Android GPUs: Adreno, Mali,
- * PowerVR, Xclipse, Tensor) to stream Camera2 frames directly from SurfaceTexture
- * with zero CPU copies and single-pass Brown-Conrady barrel distortion.
+ * Automatically compensates for display orientation (ROTATION_90 vs ROTATION_270)
+ * and HAL SurfaceTexture orientation so passthrough is upright in both landscape
+ * orientations, plus supports a 1-tap manual 90-degree rotation override.
  */
 public class CardboardGLRenderer implements GLSurfaceView.Renderer {
 
@@ -39,8 +39,19 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
     public volatile float fovZoom = 1.0f;
     public volatile float vignette = 0.35f;
 
+    public volatile int displayRotationDeg = 90;
+    public volatile int sensorOrientationDeg = 90;
+    public volatile boolean isFrontCamera = false;
+    public volatile boolean realtimeTimestampClock = true;
+    public volatile int manualRotationOffsetDeg = 0;
+
     private final SurfaceReadyCallback surfaceReadyCallback;
     private final TelemetryCallback telemetryCallback;
+    private Runnable onFrameAvailableNotify = null;
+
+    public void setOnFrameAvailableNotify(Runnable r) {
+        this.onFrameAvailableNotify = r;
+    }
 
     private int program = 0;
     private int oesTextureId = 0;
@@ -55,6 +66,9 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
     private int uIpdLoc = -1;
     private int uZoomLoc = -1;
     private int uVignetteLoc = -1;
+    private int uCosRotLoc = -1;
+    private int uSinRotLoc = -1;
+    private int uMirrorXLoc = -1;
     private int aPosLoc = -1;
 
     private int frameCounter = 0;
@@ -80,6 +94,9 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         + "uniform float uIpd;\n"
         + "uniform float uZoom;\n"
         + "uniform float uVignette;\n"
+        + "uniform float uCosRot;\n"
+        + "uniform float uSinRot;\n"
+        + "uniform float uMirrorX;\n"
         + "void main() {\n"
         + "    vec2 uv = vUv;\n"
         + "    float eyeSign = 1.0;\n"
@@ -96,7 +113,14 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         + "    float r4 = r2 * r2;\n"
         + "    float distort = 1.0 + uK1 * r2 + uK2 * r4;\n"
         + "    vec2 warped = (centered * distort) / max(0.5, uZoom);\n"
-        + "    vec2 sampleUv = warped * 0.5 + 0.5;\n"
+        + "    if (uMirrorX > 0.5) {\n"
+        + "        warped.x = -warped.x;\n"
+        + "    }\n"
+        + "    vec2 rotated = vec2(\n"
+        + "        warped.x * uCosRot + warped.y * uSinRot,\n"
+        + "       -warped.x * uSinRot + warped.y * uCosRot\n"
+        + "    );\n"
+        + "    vec2 sampleUv = rotated * 0.5 + 0.5;\n"
         + "    if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) {\n"
         + "        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
         + "        return;\n"
@@ -144,10 +168,17 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         uIpdLoc = GLES20.glGetUniformLocation(program, "uIpd");
         uZoomLoc = GLES20.glGetUniformLocation(program, "uZoom");
         uVignetteLoc = GLES20.glGetUniformLocation(program, "uVignette");
+        uCosRotLoc = GLES20.glGetUniformLocation(program, "uCosRot");
+        uSinRotLoc = GLES20.glGetUniformLocation(program, "uSinRot");
+        uMirrorXLoc = GLES20.glGetUniformLocation(program, "uMirrorX");
         aPosLoc = GLES20.glGetAttribLocation(program, "aPos");
 
         SurfaceTexture st = new SurfaceTexture(oesTextureId);
-        st.setOnFrameAvailableListener(unused -> frameAvailable.set(true));
+        st.setOnFrameAvailableListener(unused -> {
+            frameAvailable.set(true);
+            Runnable cb = onFrameAvailableNotify;
+            if (cb != null) cb.run();
+        });
         surfaceTexture = st;
         if (surfaceReadyCallback != null) {
             surfaceReadyCallback.onSurfaceReady(st);
@@ -173,6 +204,23 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
             }
         }
 
+        // Detect whether Camera2 HAL already transposed texMatrix into portrait space
+        boolean halTransposed = Math.abs(texMatrix[1]) > Math.abs(texMatrix[0]);
+        int autoRotDeg;
+        if (halTransposed) {
+            // HAL oriented buffer for ROTATION_0 (portrait); compensate by current display rotation
+            autoRotDeg = displayRotationDeg;
+        } else {
+            // Raw landscape sensor matrix; compensate for sensor vs display orientation
+            autoRotDeg = isFrontCamera
+                ? (displayRotationDeg + sensorOrientationDeg) % 360
+                : (displayRotationDeg - sensorOrientationDeg + 360) % 360;
+        }
+        int totalRotDeg = (autoRotDeg + manualRotationOffsetDeg + 360) % 360;
+        double rad = Math.toRadians(totalRotDeg);
+        float cosRot = (float) Math.cos(rad);
+        float sinRot = (float) Math.sin(rad);
+
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         GLES20.glUseProgram(program);
 
@@ -186,21 +234,26 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         GLES20.glUniform1f(uIpdLoc, ipdOffset * 0.0025f);
         GLES20.glUniform1f(uZoomLoc, fovZoom);
         GLES20.glUniform1f(uVignetteLoc, vignette);
+        GLES20.glUniform1f(uCosRotLoc, cosRot);
+        GLES20.glUniform1f(uSinRotLoc, sinRot);
+        GLES20.glUniform1f(uMirrorXLoc, isFrontCamera ? 1.0f : 0.0f);
 
         GLES20.glEnableVertexAttribArray(aPosLoc);
         GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
         frameCounter++;
-        long nowNs = SystemClock.elapsedRealtimeNanos();
+        long nowNs = realtimeTimestampClock ? SystemClock.elapsedRealtimeNanos() : System.nanoTime();
         long elapsedNs = nowNs - lastTelemetryNs;
         if (elapsedNs >= 650_000_000L) {
             double fps = (frameCounter * 1_000_000_000.0) / elapsedNs;
             long sensorTs = st.getTimestamp();
-            double latencyMs = 22.0;
+            double latencyMs = (1000.0 / Math.max(30.0, fps)) + 8.0;
             if (sensorTs > 0L && nowNs > sensorTs) {
                 double raw = (nowNs - sensorTs) / 1_000_000.0;
-                latencyMs = Math.max(10.0, Math.min(95.0, raw));
+                if (raw > 2.0 && raw < 250.0) {
+                    latencyMs = raw;
+                }
             }
             frameCounter = 0;
             lastTelemetryNs = nowNs;

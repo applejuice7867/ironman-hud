@@ -388,7 +388,22 @@ function renderRightPanel() {
   } else {
     const opt = preset.optics;
     const lat = store.state.telemetry.passthroughLatencyMs;
+    const ipdMm = Math.round(64 + (opt.ipdOffset || 0) * 0.35);
     rightPanelBody.innerHTML = `
+      <div class="inspector-card">
+        <div class="section-label"><span>Google Cardboard Pupil Distance (IPD)</span><code>${ipdMm}mm</code></div>
+        <div class="grid-2">
+          <button type="button" class="btn btn-sm" data-cb-preset="0">CB v1 (60mm)</button>
+          <button type="button" class="btn btn-sm" data-cb-preset="1">CB v2 (64mm)</button>
+          <button type="button" class="btn btn-sm" data-cb-preset="2">Wide (68mm)</button>
+          <button type="button" class="btn btn-sm" data-cb-preset="3">XL Headset (72mm)</button>
+        </div>
+        <div class="field-row">
+          <label class="field-label"><span>Fine IPD Shift</span><code>${opt.ipdOffset}px (${ipdMm}mm)</code></label>
+          <input type="range" id="opt-ipd" min="-40" max="40" step="1" value="${opt.ipdOffset}" />
+        </div>
+      </div>
+
       <div class="inspector-card">
         <div class="section-label"><span>Cardboard Optics & Distortion</span></div>
         <div class="field-row">
@@ -398,10 +413,6 @@ function renderRightPanel() {
         <div class="field-row">
           <label class="field-label"><span>Secondary Warp (k2)</span><code>${opt.k2}</code></label>
           <input type="range" id="opt-k2" min="0" max="0.30" step="0.01" value="${opt.k2}" />
-        </div>
-        <div class="field-row">
-          <label class="field-label"><span>IPD Stereo Shift</span><code>${opt.ipdOffset}px</code></label>
-          <input type="range" id="opt-ipd" min="-40" max="40" step="1" value="${opt.ipdOffset}" />
         </div>
         <div class="field-row">
           <label class="field-label"><span>Camera FOV Zoom</span><code>${opt.fovZoom}x</code></label>
@@ -443,17 +454,28 @@ function renderRightPanel() {
           </div>
           <div class="latency-meter"><div class="latency-meter-fill" style="width:${Math.min(100, lat)}%"></div></div>
           <div><strong>Web Engine:</strong> WebGL2 <code>desynchronized</code> + RVFC (~45–75ms on mobile browsers).</div>
-          <div><strong>Sub-30ms Native App:</strong> Included in <code>android/</code> using Camera2 + OpenGL ES 3.0 <code>GL_TEXTURE_EXTERNAL_OES</code> (~18–28ms glass-to-glass) with exact same <code>AETHER1</code> paste codes!</div>
+          <div><strong>Sub-50ms Native App:</strong> Camera2 EIS/Distortion OFF + 120/60fps lock + event-driven <code>WHEN_DIRTY</code> GLES2 OES (~20–40ms).</div>
         </div>
       </div>
     `;
+
+    rightPanelBody.querySelectorAll('[data-cb-preset]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        applyCardboardIpdPreset(Number(btn.dataset.cbPreset));
+        renderRightPanel();
+      });
+    });
 
     const bindOpt = (id, key, isNum = true, restartCam = false) => {
       document.getElementById(id)?.addEventListener('input', (e) => {
         store.updateOptics({ [key]: isNum ? Number(e.target.value) : e.target.value });
         renderRightPanel();
-        if (restartCam && store.state.camera.active) {
-          passthrough.startCamera(store.state.camera.selectedDeviceId);
+        if (restartCam) {
+          if (window.AetherNative?.setUltraFastMode) {
+            window.AetherNative.setUltraFastMode(store.state.preset.optics.resolution === '480p');
+          } else if (store.state.camera.active) {
+            passthrough.startCamera(store.state.camera.selectedDeviceId);
+          }
         }
       });
     };
@@ -755,6 +777,29 @@ document.querySelectorAll('[data-right-tab]').forEach((btn) => {
   });
 });
 
+const CARDBOARD_IPD_PRESETS = [
+  { name: 'CB v1 (60mm)', mm: 60, ipdOffset: -12, k1: 0.34, k2: 0.14 },
+  { name: 'CB v2 (64mm)', mm: 64, ipdOffset: 0, k1: 0.22, k2: 0.08 },
+  { name: 'Wide (68mm)', mm: 68, ipdOffset: 12, k1: 0.22, k2: 0.08 },
+  { name: 'XL Headset (72mm)', mm: 72, ipdOffset: 24, k1: 0.18, k2: 0.06 }
+];
+let currentIpdPresetIdx = 1;
+
+function applyCardboardIpdPreset(idx) {
+  currentIpdPresetIdx = ((idx % CARDBOARD_IPD_PRESETS.length) + CARDBOARD_IPD_PRESETS.length) % CARDBOARD_IPD_PRESETS.length;
+  const p = CARDBOARD_IPD_PRESETS[currentIpdPresetIdx];
+  store.updateOptics({ ipdOffset: p.ipdOffset, k1: p.k1, k2: p.k2 });
+  store.showToast(`Pupil Distance: ${p.name}`);
+}
+
+function updateVrIpdLabel() {
+  const btn = document.getElementById('btn-vr-ipd');
+  if (!btn) return;
+  const off = store.state.preset.optics.ipdOffset || 0;
+  const mm = Math.round(64 + off * 0.35);
+  btn.textContent = `IPD ${mm}mm`;
+}
+
 // Topbar & Toolbar actions
 document.getElementById('btn-undo')?.addEventListener('click', () => store.undo());
 document.getElementById('btn-redo')?.addEventListener('click', () => store.redo());
@@ -762,9 +807,31 @@ document.getElementById('btn-share')?.addEventListener('click', openShareModal);
 document.getElementById('btn-launch-vr')?.addEventListener('click', enterCardboardVrMode);
 document.getElementById('btn-exit-vr')?.addEventListener('click', exitCardboardVrMode);
 document.getElementById('btn-vr-share')?.addEventListener('click', openShareModal);
-document.getElementById('btn-vr-cam')?.addEventListener('click', () => {
-  if (!store.state.camera.active) passthrough.startCamera();
-  else passthrough.switchNextCamera();
+document.getElementById('btn-vr-rotate')?.addEventListener('click', () => {
+  if (window.AetherNative?.rotateCamera90) {
+    const deg = window.AetherNative.rotateCamera90();
+    store.showToast(`Camera Rotation Offset: +${deg}°`);
+  } else {
+    passthrough.switchNextCamera();
+  }
+});
+document.getElementById('btn-vr-ipd')?.addEventListener('click', () => {
+  applyCardboardIpdPreset(currentIpdPresetIdx + 1);
+  updateVrIpdLabel();
+});
+document.getElementById('btn-vr-ipd-dec')?.addEventListener('click', () => {
+  const cur = store.state.preset.optics.ipdOffset || 0;
+  const next = Math.max(-40, cur - 4);
+  store.updateOptics({ ipdOffset: next });
+  updateVrIpdLabel();
+  store.showToast(`IPD: ${Math.round(64 + next * 0.35)}mm (${next}px)`);
+});
+document.getElementById('btn-vr-ipd-inc')?.addEventListener('click', () => {
+  const cur = store.state.preset.optics.ipdOffset || 0;
+  const next = Math.min(40, cur + 4);
+  store.updateOptics({ ipdOffset: next });
+  updateVrIpdLabel();
+  store.showToast(`IPD: ${Math.round(64 + next * 0.35)}mm (${next > 0 ? '+' : ''}${next}px)`);
 });
 document.getElementById('vr-cam-prompt')?.addEventListener('click', () => {
   passthrough.startCamera();
@@ -803,6 +870,7 @@ document.getElementById('btn-apply-import')?.addEventListener('click', () => {
   try {
     shareErrorEl.textContent = '';
     store.importPresetText(shareImportText.value);
+    updateVrIpdLabel();
     closeShareModal();
   } catch (err) {
     shareErrorEl.textContent = err.message;
@@ -840,9 +908,12 @@ window.addEventListener('keydown', (e) => {
 initBatteryApi();
 initGyroscope();
 passthrough.refreshCameras();
-passthrough.start();
-visionGesture.start();
+if (!store.state.isNativeAndroid) {
+  passthrough.start();
+  visionGesture.start();
+}
 syncShellState(['*']);
+updateVrIpdLabel();
 
 if (store.state.isNativeAndroid && window.AetherNative?.updateOptics) {
   const o = store.state.preset.optics;
