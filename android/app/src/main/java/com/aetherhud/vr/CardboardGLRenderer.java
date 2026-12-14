@@ -2,9 +2,11 @@ package com.aetherhud.vr;
 
 import android.graphics.SurfaceTexture;
 import android.opengl.GLES11Ext;
-import android.opengl.GLES30;
+import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
+import android.opengl.Matrix;
 import android.os.SystemClock;
+import android.util.Log;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
@@ -13,13 +15,15 @@ import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
- * Zero-copy OpenGL ES 3.0 dual-eye Google Cardboard passthrough renderer.
+ * Universal zero-copy OpenGL ES 2.0 dual-eye Google Cardboard passthrough renderer.
  *
- * Streams Camera2 frames directly into GL_TEXTURE_EXTERNAL_OES without CPU copies,
- * applying Brown-Conrady radial barrel distortion (k1, k2), IPD shift, and lens vignette
- * in a single GPU pass for ~18-28ms glass-to-glass passthrough latency.
+ * Uses GL_OES_EGL_image_external (supported on 100% of Android GPUs: Adreno, Mali,
+ * PowerVR, Xclipse, Tensor) to stream Camera2 frames directly from SurfaceTexture
+ * with zero CPU copies and single-pass Brown-Conrady barrel distortion.
  */
 public class CardboardGLRenderer implements GLSurfaceView.Renderer {
+
+    private static final String TAG = "AetherGL";
 
     public interface SurfaceReadyCallback {
         void onSurfaceReady(SurfaceTexture surfaceTexture);
@@ -58,20 +62,17 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
     private final FloatBuffer quadBuffer;
 
     private static final String VERTEX_SHADER =
-        "#version 300 es\n"
-        + "in vec2 aPos;\n"
-        + "out vec2 vUv;\n"
+        "attribute vec2 aPos;\n"
+        + "varying vec2 vUv;\n"
         + "void main() {\n"
         + "    vUv = aPos * 0.5 + 0.5;\n"
         + "    gl_Position = vec4(aPos, 0.0, 1.0);\n"
         + "}\n";
 
     private static final String FRAGMENT_SHADER =
-        "#version 300 es\n"
-        + "#extension GL_OES_EGL_image_external_essl3 : require\n"
+        "#extension GL_OES_EGL_image_external : require\n"
         + "precision mediump float;\n"
-        + "in vec2 vUv;\n"
-        + "out vec4 outColor;\n"
+        + "varying vec2 vUv;\n"
         + "uniform samplerExternalOES uCamTex;\n"
         + "uniform mat4 uTexMatrix;\n"
         + "uniform float uK1;\n"
@@ -97,19 +98,20 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         + "    vec2 warped = (centered * distort) / max(0.5, uZoom);\n"
         + "    vec2 sampleUv = warped * 0.5 + 0.5;\n"
         + "    if (sampleUv.x < 0.0 || sampleUv.x > 1.0 || sampleUv.y < 0.0 || sampleUv.y > 1.0) {\n"
-        + "        outColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
+        + "        gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);\n"
         + "        return;\n"
         + "    }\n"
         + "    vec2 transformedUv = (uTexMatrix * vec4(sampleUv, 0.0, 1.0)).xy;\n"
         + "    float dist = length(centered);\n"
         + "    float edgeMask = 1.0 - smoothstep(1.06 - uVignette * 0.45, 1.18, dist);\n"
-        + "    vec3 color = texture(uCamTex, transformedUv).rgb * edgeMask;\n"
-        + "    outColor = vec4(color, 1.0);\n"
+        + "    vec3 color = texture2D(uCamTex, transformedUv).rgb * edgeMask;\n"
+        + "    gl_FragColor = vec4(color, 1.0);\n"
         + "}\n";
 
     public CardboardGLRenderer(SurfaceReadyCallback surfaceReadyCallback, TelemetryCallback telemetryCallback) {
         this.surfaceReadyCallback = surfaceReadyCallback;
         this.telemetryCallback = telemetryCallback;
+        Matrix.setIdentityM(this.texMatrix, 0);
         this.quadBuffer = ByteBuffer.allocateDirect(8 * 4)
             .order(ByteOrder.nativeOrder())
             .asFloatBuffer();
@@ -119,28 +121,30 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceCreated(GL10 gl, EGLConfig config) {
-        GLES30.glClearColor(0f, 0f, 0f, 1f);
+        GLES20.glClearColor(0f, 0f, 0f, 1f);
+        GLES20.glDisable(GLES20.GL_DEPTH_TEST);
+        GLES20.glDisable(GLES20.GL_CULL_FACE);
 
         int[] textures = new int[1];
-        GLES30.glGenTextures(1, textures, 0);
+        GLES20.glGenTextures(1, textures, 0);
         oesTextureId = textures[0];
-        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId);
-        GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MIN_FILTER, GLES30.GL_LINEAR);
-        GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_MAG_FILTER, GLES30.GL_LINEAR);
-        GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_S, GLES30.GL_CLAMP_TO_EDGE);
-        GLES30.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES30.GL_TEXTURE_WRAP_T, GLES30.GL_CLAMP_TO_EDGE);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE);
+        GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
 
         program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
-        GLES30.glUseProgram(program);
+        GLES20.glUseProgram(program);
 
-        uCamTexLoc = GLES30.glGetUniformLocation(program, "uCamTex");
-        uTexMatrixLoc = GLES30.glGetUniformLocation(program, "uTexMatrix");
-        uK1Loc = GLES30.glGetUniformLocation(program, "uK1");
-        uK2Loc = GLES30.glGetUniformLocation(program, "uK2");
-        uIpdLoc = GLES30.glGetUniformLocation(program, "uIpd");
-        uZoomLoc = GLES30.glGetUniformLocation(program, "uZoom");
-        uVignetteLoc = GLES30.glGetUniformLocation(program, "uVignette");
-        aPosLoc = GLES30.glGetAttribLocation(program, "aPos");
+        uCamTexLoc = GLES20.glGetUniformLocation(program, "uCamTex");
+        uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix");
+        uK1Loc = GLES20.glGetUniformLocation(program, "uK1");
+        uK2Loc = GLES20.glGetUniformLocation(program, "uK2");
+        uIpdLoc = GLES20.glGetUniformLocation(program, "uIpd");
+        uZoomLoc = GLES20.glGetUniformLocation(program, "uZoom");
+        uVignetteLoc = GLES20.glGetUniformLocation(program, "uVignette");
+        aPosLoc = GLES20.glGetAttribLocation(program, "aPos");
 
         SurfaceTexture st = new SurfaceTexture(oesTextureId);
         st.setOnFrameAvailableListener(unused -> frameAvailable.set(true));
@@ -152,36 +156,40 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceChanged(GL10 gl, int width, int height) {
-        GLES30.glViewport(0, 0, width, height);
+        GLES20.glViewport(0, 0, width, height);
     }
 
     @Override
     public void onDrawFrame(GL10 gl) {
         SurfaceTexture st = surfaceTexture;
-        if (st == null) return;
+        if (st == null || program == 0) return;
 
         if (frameAvailable.compareAndSet(true, false)) {
-            st.updateTexImage();
-            st.getTransformMatrix(texMatrix);
+            try {
+                st.updateTexImage();
+                st.getTransformMatrix(texMatrix);
+            } catch (Exception e) {
+                Log.w(TAG, "updateTexImage failed", e);
+            }
         }
 
-        GLES30.glClear(GLES30.GL_COLOR_BUFFER_BIT);
-        GLES30.glUseProgram(program);
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
+        GLES20.glUseProgram(program);
 
-        GLES30.glActiveTexture(GLES30.GL_TEXTURE0);
-        GLES30.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId);
-        GLES30.glUniform1i(uCamTexLoc, 0);
+        GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+        GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId);
+        GLES20.glUniform1i(uCamTexLoc, 0);
 
-        GLES30.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0);
-        GLES30.glUniform1f(uK1Loc, k1);
-        GLES30.glUniform1f(uK2Loc, k2);
-        GLES30.glUniform1f(uIpdLoc, ipdOffset * 0.0025f);
-        GLES30.glUniform1f(uZoomLoc, fovZoom);
-        GLES30.glUniform1f(uVignetteLoc, vignette);
+        GLES20.glUniformMatrix4fv(uTexMatrixLoc, 1, false, texMatrix, 0);
+        GLES20.glUniform1f(uK1Loc, k1);
+        GLES20.glUniform1f(uK2Loc, k2);
+        GLES20.glUniform1f(uIpdLoc, ipdOffset * 0.0025f);
+        GLES20.glUniform1f(uZoomLoc, fovZoom);
+        GLES20.glUniform1f(uVignetteLoc, vignette);
 
-        GLES30.glEnableVertexAttribArray(aPosLoc);
-        GLES30.glVertexAttribPointer(aPosLoc, 2, GLES30.GL_FLOAT, false, 0, quadBuffer);
-        GLES30.glDrawArrays(GLES30.GL_TRIANGLE_STRIP, 0, 4);
+        GLES20.glEnableVertexAttribArray(aPosLoc);
+        GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer);
+        GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
         frameCounter++;
         long nowNs = SystemClock.elapsedRealtimeNanos();
@@ -203,19 +211,31 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
     }
 
     private int buildProgram(String vsSrc, String fsSrc) {
-        int vs = compileShader(GLES30.GL_VERTEX_SHADER, vsSrc);
-        int fs = compileShader(GLES30.GL_FRAGMENT_SHADER, fsSrc);
-        int prog = GLES30.glCreateProgram();
-        GLES30.glAttachShader(prog, vs);
-        GLES30.glAttachShader(prog, fs);
-        GLES30.glLinkProgram(prog);
+        int vs = compileShader(GLES20.GL_VERTEX_SHADER, vsSrc);
+        int fs = compileShader(GLES20.GL_FRAGMENT_SHADER, fsSrc);
+        int prog = GLES20.glCreateProgram();
+        GLES20.glAttachShader(prog, vs);
+        GLES20.glAttachShader(prog, fs);
+        GLES20.glLinkProgram(prog);
+        int[] linkStatus = new int[1];
+        GLES20.glGetProgramiv(prog, GLES20.GL_LINK_STATUS, linkStatus, 0);
+        if (linkStatus[0] == 0) {
+            Log.e(TAG, "Program link error: " + GLES20.glGetProgramInfoLog(prog));
+            GLES20.glDeleteProgram(prog);
+            return 0;
+        }
         return prog;
     }
 
     private int compileShader(int type, String src) {
-        int shader = GLES30.glCreateShader(type);
-        GLES30.glShaderSource(shader, src);
-        GLES30.glCompileShader(shader);
+        int shader = GLES20.glCreateShader(type);
+        GLES20.glShaderSource(shader, src);
+        GLES20.glCompileShader(shader);
+        int[] compiled = new int[1];
+        GLES20.glGetShaderiv(shader, GLES20.GL_COMPILE_STATUS, compiled, 0);
+        if (compiled[0] == 0) {
+            Log.e(TAG, "Shader compile error: " + GLES20.glGetShaderInfoLog(shader));
+        }
         return shader;
     }
 }

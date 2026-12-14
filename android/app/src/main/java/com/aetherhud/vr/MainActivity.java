@@ -25,6 +25,7 @@ import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import java.util.Locale;
 import org.json.JSONObject;
@@ -47,6 +48,7 @@ public class MainActivity extends Activity {
     private Camera2LowLatencyController cameraController;
     private SurfaceTexture pendingSurfaceTexture;
     private SharedPreferences prefs;
+    private boolean pageLoaded = false;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -56,21 +58,35 @@ public class MainActivity extends Activity {
         requestHighestRefreshRate();
 
         prefs = getSharedPreferences("aether_hud_prefs", Context.MODE_PRIVATE);
-        cameraController = new Camera2LowLatencyController(this);
+        cameraController = new Camera2LowLatencyController(this, new Camera2LowLatencyController.StatusCallback() {
+            @Override
+            public void onCameraOpened(String cameraId, String label) {
+                runOnUiThread(() -> {
+                    notifyHudCamerasReady(cameraId);
+                    notifyHudStatus("Camera live: " + label, false);
+                });
+            }
+
+            @Override
+            public void onCameraError(String message) {
+                runOnUiThread(() -> notifyHudStatus(message, true));
+            }
+        });
 
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        // Layer 0: Native OpenGL ES 3.0 Low-Latency Stereo Camera Passthrough
+        // Layer 0: Native OpenGL ES 2.0 Low-Latency Stereo Camera Passthrough
         glView = new GLSurfaceView(this);
-        glView.setEGLContextClientVersion(3);
+        glView.setEGLContextClientVersion(2);
+        glView.setEGLConfigChooser(8, 8, 8, 8, 0, 0);
         glRenderer = new CardboardGLRenderer(
             st -> {
                 pendingSurfaceTexture = st;
                 runOnUiThread(this::tryOpenCamera);
             },
             (latencyMs, fps) -> runOnUiThread(() -> {
-                if (hudWebView != null) {
+                if (hudWebView != null && pageLoaded) {
                     String js = String.format(
                         Locale.US,
                         "window.AetherHudReceive && window.AetherHudReceive.updateNativeLatency(%.1f, %.1f);",
@@ -95,6 +111,13 @@ public class MainActivity extends Activity {
         hudWebView = new WebView(this);
         hudWebView.setBackgroundColor(Color.TRANSPARENT);
         hudWebView.setLayerType(View.LAYER_TYPE_HARDWARE, null);
+        hudWebView.setWebViewClient(new WebViewClient() {
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                pageLoaded = true;
+                notifyHudCamerasReady(cameraController.getActiveCameraId());
+            }
+        });
         hudWebView.setWebChromeClient(new WebChromeClient() {
             @Override
             public void onPermissionRequest(PermissionRequest request) {
@@ -124,7 +147,7 @@ public class MainActivity extends Activity {
         enableImmersiveFullscreen();
 
         HudNotificationListener.callback = (app, title, body) -> runOnUiThread(() -> {
-            if (hudWebView != null) {
+            if (hudWebView != null && pageLoaded) {
                 String js = "window.AetherHudReceive && window.AetherHudReceive.pushNotification("
                     + JSONObject.quote(app) + ","
                     + JSONObject.quote(title) + ","
@@ -138,6 +161,22 @@ public class MainActivity extends Activity {
                 new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO},
                 REQ_PERMS
             );
+        }
+    }
+
+    private void notifyHudCamerasReady(String activeId) {
+        if (hudWebView != null && pageLoaded) {
+            String js = "window.AetherHudReceive && window.AetherHudReceive.onNativeCamerasReady("
+                + JSONObject.quote(activeId != null ? activeId : "0") + ");";
+            hudWebView.evaluateJavascript(js, null);
+        }
+    }
+
+    private void notifyHudStatus(String msg, boolean isError) {
+        if (hudWebView != null && pageLoaded) {
+            String js = "window.AetherHudReceive && window.AetherHudReceive.onNativeCameraStatus("
+                + JSONObject.quote(msg) + "," + (isError ? "true" : "false") + ");";
+            hudWebView.evaluateJavascript(js, null);
         }
     }
 
@@ -184,8 +223,8 @@ public class MainActivity extends Activity {
 
     private void tryOpenCamera() {
         if (pendingSurfaceTexture == null || !hasCameraPermission()) return;
-        String savedCam = prefs.getString("selected_camera_id", "0");
-        cameraController.openCamera(savedCam != null ? savedCam : "0", pendingSurfaceTexture);
+        String savedCam = prefs.getString("selected_camera_id", "");
+        cameraController.openCamera(savedCam != null ? savedCam : "", pendingSurfaceTexture);
     }
 
     @Override
@@ -193,6 +232,8 @@ public class MainActivity extends Activity {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
         if (requestCode == REQ_PERMS && hasCameraPermission()) {
             tryOpenCamera();
+        } else if (requestCode == REQ_PERMS) {
+            notifyHudStatus("Camera permission denied — grant in Android Settings", true);
         }
     }
 
