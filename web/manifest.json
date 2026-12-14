@@ -1,0 +1,10 @@
+{
+  "name": "AETHER HUD — Cardboard AR Studio",
+  "short_name": "AETHER HUD",
+  "description": "Customizable Iron Man, Halo, Modern & Liquid Glass HUD with Google Cardboard camera passthrough.",
+  "start_url": "./index.html",
+  "display": "fullscreen",
+  "orientation": "landscape",
+  "background_color": "#090b0f",
+  "theme_color": "#090b0f"
+}
