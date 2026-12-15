@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         hudWebView.addJavascriptInterface(new NativeHudBridge(), "AetherNative");
-        hudWebView.loadUrl("file:///android_asset/hud/index.html?mode=vr&native=1");
+        hudWebView.loadUrl("file:///android_asset/hud/index.html?mode=home&native=1");
 
         root.addView(
             hudWebView,
@@ -313,6 +313,23 @@ public class MainActivity extends Activity {
         cameraController.stop();
         if (glView != null) glView.onPause();
         super.onPause();
+    }
+
+    @Override
+    @SuppressWarnings("deprecation")
+    public void onBackPressed() {
+        if (hudWebView != null && pageLoaded) {
+            hudWebView.evaluateJavascript(
+                "(function(){var r=document.getElementById('app-root');if(r&&!r.classList.contains('mode-home')){var b=document.getElementById('btn-vr-home')||document.getElementById('btn-open-home');if(b){b.click();return '1';}}return '0';})();",
+                val -> {
+                    if (!"\"1\"".equals(val)) {
+                        super.onBackPressed();
+                    }
+                }
+            );
+            return;
+        }
+        super.onBackPressed();
     }
 
     @Override

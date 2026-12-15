@@ -1,25 +1,67 @@
 /* ============================================================================
-   AETHER HUD — Widget Visual Styles & Per-Theme Material System
-   Supports Iron Man (Mark LXXXV), Halo (MJOLNIR Mk.VI), Modern, Liquid Glass
-   Each widget can inherit the active preset style OR override individually!
+   AETHER HUD — 3D Curved Visor & Non-Blocky Multi-Theme Material System
+   Distinct Visual Languages:
+     1. Iron Man (Mark LXXXV)  — Frameless Holographic Cyan/Gold Projection
+     2. Halo (MJOLNIR Mk.VI)   — UNSC Amber/Olive Chamfered Visor & Shield Arc
+     3. Modern (Aero Minimal)  — Clean Floating Monochrome Cockpit
+     4. Liquid Glass (Spatial) — Refractive Frosted Curved Glass
+     + Full Custom Theme Engine (--hud-accent, --hud-tint-rgb, --hud-surf-alpha, --hud-glow)
    ============================================================================ */
 
+/* 3D Visor Perimeter Chrome */
+.hud-visor-chrome {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 1;
+  transform: translateZ(-24px);
+}
+
+.visor-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+}
+
+/* Halo authentic subtle gold hexagonal Spartan visor perimeter fringe */
+.visor-halo-hex {
+  position: absolute;
+  inset: 0;
+  opacity: 0.24;
+  background-image:
+    radial-gradient(circle at 50% 50%, transparent 56%, rgba(244, 185, 56, 0.22) 96%),
+    repeating-linear-gradient(60deg, rgba(244, 185, 56, 0.14) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(-60deg, rgba(244, 185, 56, 0.14) 0 1px, transparent 1px 14px),
+    repeating-linear-gradient(0deg, rgba(244, 185, 56, 0.1) 0 1px, transparent 1px 14px);
+  -webkit-mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, transparent 62%, black 100%);
+  mask-image: radial-gradient(ellipse 76% 74% at 50% 50%, transparent 62%, black 100%);
+}
+
+/* Base 3D Spatial Widget Shell */
 .hud-widget {
   position: absolute;
   display: flex;
   flex-direction: column;
-  min-width: 90px;
-  min-height: 44px;
+  min-width: 78px;
+  min-height: 36px;
   pointer-events: auto;
   touch-action: none;
-  color: var(--w-text, #e8f8ff);
-  font-family: var(--w-font, 'Inter', sans-serif);
-  transition: box-shadow 0.16s ease, border-color 0.16s ease;
+  color: var(--w-text, #eef8ff);
+  font-family: var(--hud-font, 'Inter', sans-serif);
+  transform-style: preserve-3d;
+  backface-visibility: hidden;
+  transition: box-shadow 0.2s ease, border-color 0.2s ease, filter 0.2s ease;
   overflow: hidden;
+  z-index: 5;
 }
 
 .hud-widget.studio-editable {
   cursor: grab;
+}
+
+.hud-widget.studio-editable:hover {
+  filter: brightness(1.06);
 }
 
 .hud-widget.studio-editable:active {
@@ -28,20 +70,20 @@
 
 .hud-widget.studio-selected {
   outline: 1.5px solid #38bdf8;
-  outline-offset: 2px;
+  outline-offset: 3px;
   z-index: 30 !important;
 }
 
 .hud-widget.gesture-focused {
-  outline: 2px solid #fbbf24;
-  outline-offset: 3px;
+  outline: 1.5px solid var(--w-secondary, #fbbf24);
+  outline-offset: 4px;
 }
 
 .hud-widget.is-locked {
   cursor: default;
 }
 
-/* Studio resize handle & hover bar */
+/* Studio Resize Handle & Quickbar */
 .widget-resize-handle {
   display: none;
   position: absolute;
@@ -64,11 +106,11 @@
   position: absolute;
   top: 4px;
   right: 4px;
-  gap: 3px;
+  gap: 2px;
   z-index: 16;
-  background: rgba(7, 11, 18, 0.85);
-  border: 1px solid rgba(255, 255, 255, 0.18);
-  border-radius: 5px;
+  background: rgba(8, 12, 18, 0.88);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  border-radius: 6px;
   padding: 2px;
 }
 
@@ -80,7 +122,7 @@
   width: 18px;
   height: 18px;
   border: none;
-  border-radius: 3px;
+  border-radius: 4px;
   background: transparent;
   color: #cbd5e1;
   font-size: 11px;
@@ -95,163 +137,230 @@
 }
 
 /* ============================================================================
-   1. IRON MAN (MARK LXXXV — J.A.R.V.I.S. / F.R.I.D.A.Y.)
+   THEME COLOR & TYPOGRAPHY TOKENS
    ============================================================================ */
 
 .hud-widget.style-ironman {
-  --w-accent: var(--accent, #38e8ff);
-  --w-secondary: var(--secondary, #ffb347);
-  --w-text: #e6fbff;
-  --w-font: 'Orbitron', 'Rajdhani', 'Segoe UI', sans-serif;
-  background: linear-gradient(155deg, rgba(6, 26, 42, 0.56), rgba(3, 14, 24, 0.36));
-  border: 1px solid color-mix(in srgb, var(--w-accent) 44%, transparent);
-  border-radius: 4px;
-  box-shadow:
-    0 0 18px color-mix(in srgb, var(--w-accent) 16%, transparent),
-    inset 0 0 22px color-mix(in srgb, var(--w-accent) 8%, transparent);
-  backdrop-filter: blur(6px);
+  --w-accent: var(--accent, var(--hud-accent, #38f2ff));
+  --w-secondary: var(--secondary, var(--hud-secondary, #ffaa2c));
+  --w-text: #eafcff;
+  text-shadow: 0 0 calc(8px * var(--hud-glow, 0.8)) color-mix(in srgb, var(--w-accent) 42%, transparent);
 }
 
-.hud-widget.style-ironman::before,
-.hud-widget.style-ironman::after {
+.hud-widget.style-halo {
+  --w-accent: var(--accent, var(--hud-accent, #f4b938));
+  --w-secondary: var(--secondary, var(--hud-secondary, #7be088));
+  --w-text: #f5f0dc;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.55);
+}
+
+.hud-widget.style-modern {
+  --w-accent: var(--accent, var(--hud-accent, #f1f5f9));
+  --w-secondary: var(--secondary, var(--hud-secondary, #34d399));
+  --w-text: #f8fafc;
+}
+
+.hud-widget.style-liquidglass {
+  --w-accent: var(--accent, var(--hud-accent, #ffffff));
+  --w-secondary: var(--secondary, var(--hud-secondary, #7dd3fc));
+  --w-text: #ffffff;
+}
+
+/* ============================================================================
+   5 NON-BLOCKY FRAME GEOMETRIES (Global or Per-Widget Customizable!)
+   ============================================================================ */
+
+/* 1. HOLOGRAM (Iron Man default) — Open floating light projection, zero chunky walls */
+.hud-widget.frame-hologram {
+  background:
+    radial-gradient(ellipse at 50% 0%, color-mix(in srgb, var(--w-accent) 11%, transparent), transparent 72%),
+    rgba(var(--hud-tint-rgb, 4, 29, 46), var(--hud-surf-alpha, 0.14));
+  border: none;
+  border-radius: 10px;
+  box-shadow:
+    inset 0 1px 0 color-mix(in srgb, var(--w-accent) 52%, transparent),
+    0 0 calc(20px * var(--hud-glow, 0.8)) color-mix(in srgb, var(--w-accent) 12%, transparent);
+  backdrop-filter: blur(4px);
+}
+
+.hud-widget.frame-hologram::before,
+.hud-widget.frame-hologram::after {
   content: '';
   position: absolute;
-  width: 10px;
-  height: 10px;
+  width: 12px;
+  height: 12px;
   pointer-events: none;
   z-index: 3;
 }
 
-.hud-widget.style-ironman::before {
+.hud-widget.frame-hologram::before {
   top: 0;
   left: 0;
-  border-top: 2px solid var(--w-accent);
-  border-left: 2px solid var(--w-accent);
+  border-top: 1.8px solid var(--w-accent);
+  border-left: 1.8px solid var(--w-accent);
+  border-top-left-radius: 6px;
 }
 
-.hud-widget.style-ironman::after {
+.hud-widget.frame-hologram::after {
   bottom: 0;
   right: 0;
-  border-bottom: 2px solid var(--w-secondary);
-  border-right: 2px solid var(--w-secondary);
+  border-bottom: 1.8px solid var(--w-secondary);
+  border-right: 1.8px solid var(--w-secondary);
+  border-bottom-right-radius: 6px;
 }
 
-/* ============================================================================
-   2. HALO (MJOLNIR MK.VI — UNSC SPARTAN VISOR)
-   ============================================================================ */
-
-.hud-widget.style-halo {
-  --w-accent: var(--accent, #59c7ff);
-  --w-secondary: var(--secondary, #f5b841);
-  --w-text: #daf2ff;
-  --w-font: 'Rajdhani', 'Share Tech Mono', 'Segoe UI', sans-serif;
-  background: linear-gradient(180deg, rgba(12, 30, 48, 0.58), rgba(7, 17, 29, 0.42));
-  border: 1px solid color-mix(in srgb, var(--w-accent) 48%, transparent);
-  clip-path: polygon(10px 0, 100% 0, 100% calc(100% - 10px), calc(100% - 10px) 100%, 0 100%, 0 10px);
-  box-shadow: inset 0 1px 0 color-mix(in srgb, var(--w-accent) 55%, transparent);
+/* 2. OPEN BRACKETS — Sleek architectural [  ] rails with no top/bottom walls */
+.hud-widget.frame-bracket {
+  background: linear-gradient(
+    90deg,
+    rgba(var(--hud-tint-rgb, 8, 22, 34), calc(var(--hud-surf-alpha, 0.22) * 1.15)) 0%,
+    rgba(var(--hud-tint-rgb, 8, 22, 34), calc(var(--hud-surf-alpha, 0.22) * 0.45)) 50%,
+    rgba(var(--hud-tint-rgb, 8, 22, 34), calc(var(--hud-surf-alpha, 0.22) * 1.15)) 100%
+  );
+  border-left: 2px solid color-mix(in srgb, var(--w-accent) 70%, transparent);
+  border-right: 2px solid color-mix(in srgb, var(--w-accent) 45%, transparent);
+  border-top: none;
+  border-bottom: none;
+  border-radius: 12px;
   backdrop-filter: blur(5px);
 }
 
-.hud-widget.style-halo .hud-widget-header {
-  background: color-mix(in srgb, var(--w-accent) 16%, transparent);
-  border-bottom: 1px solid color-mix(in srgb, var(--w-accent) 36%, transparent);
-  letter-spacing: 0.14em;
+/* 3. FLOATING MINIMAL — Ultra-clean borderless spatial telemetry */
+.hud-widget.frame-floating {
+  background: rgba(var(--hud-tint-rgb, 14, 19, 27), calc(var(--hud-surf-alpha, 0.4) * 0.72));
+  border: 1px solid rgba(255, 255, 255, 0.08);
+  border-radius: 14px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24);
+  backdrop-filter: blur(10px);
 }
 
-/* ============================================================================
-   3. MODERN (AERO MINIMAL)
-   ============================================================================ */
-
-.hud-widget.style-modern {
-  --w-accent: var(--accent, #e2e8f0);
-  --w-secondary: var(--secondary, #34d399);
-  --w-text: #f8fafc;
-  --w-font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
-  background: rgba(14, 17, 23, 0.64);
-  border: 1px solid rgba(255, 255, 255, 0.12);
-  border-radius: 12px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.32);
-  backdrop-filter: blur(12px);
+/* 4. TACTICAL CHAMFER (Halo MJOLNIR default) — Angled 45° UNSC military bevels */
+.hud-widget.frame-chamfer {
+  background: linear-gradient(
+    170deg,
+    rgba(var(--hud-tint-rgb, 17, 26, 20), calc(var(--hud-surf-alpha, 0.34) + 0.14)) 0%,
+    rgba(var(--hud-tint-rgb, 17, 26, 20), var(--hud-surf-alpha, 0.34)) 100%
+  );
+  border: 1px solid color-mix(in srgb, var(--w-accent) 44%, transparent);
+  clip-path: polygon(10px 0, calc(100% - 3px) 0, 100% 3px, 100% calc(100% - 10px), calc(100% - 10px) 100%, 3px 100%, 0 calc(100% - 3px), 0 10px);
+  box-shadow:
+    inset 0 2px 0 color-mix(in srgb, var(--w-accent) 60%, transparent),
+    inset 0 -1px 0 color-mix(in srgb, var(--w-secondary) 28%, transparent);
+  backdrop-filter: blur(4px);
 }
 
-.hud-widget.style-modern .hud-widget-header {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
-  text-transform: none;
-  letter-spacing: 0.01em;
-  font-weight: 600;
+.hud-widget.frame-chamfer .hud-widget-header {
+  background: linear-gradient(90deg, color-mix(in srgb, var(--w-accent) 22%, transparent), transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--w-accent) 34%, transparent);
+  letter-spacing: 0.15em;
 }
 
-/* ============================================================================
-   4. LIQUID GLASS (SPATIAL OS / REFRACTIVE GLASS)
-   ============================================================================ */
-
-.hud-widget.style-liquidglass {
-  --w-accent: var(--accent, #ffffff);
-  --w-secondary: var(--secondary, #7dd3fc);
-  --w-text: #ffffff;
-  --w-font: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+/* 5. CURVED LIQUID GLASS (Liquid Glass default) — Refractive Spatial OS glass */
+.hud-widget.frame-curved-glass {
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.22) 0%,
-    rgba(255, 255, 255, 0.09) 48%,
-    rgba(255, 255, 255, 0.15) 100%
+    rgba(var(--hud-tint-rgb, 255, 255, 255), calc(var(--hud-surf-alpha, 0.16) + 0.08)) 0%,
+    rgba(var(--hud-tint-rgb, 255, 255, 255), calc(var(--hud-surf-alpha, 0.16) * 0.55)) 52%,
+    rgba(var(--hud-tint-rgb, 255, 255, 255), var(--hud-surf-alpha, 0.16)) 100%
   );
-  border: 1px solid rgba(255, 255, 255, 0.34);
-  border-radius: 20px;
+  border: 1px solid rgba(255, 255, 255, 0.32);
+  border-radius: 22px;
   box-shadow:
-    0 14px 36px rgba(0, 0, 0, 0.28),
+    0 16px 38px rgba(0, 0, 0, 0.28),
     inset 0 1.5px 0 rgba(255, 255, 255, 0.58),
-    inset 0 -1px 0 rgba(255, 255, 255, 0.14);
+    inset 0 -1px 0 rgba(255, 255, 255, 0.12);
   backdrop-filter: blur(22px) saturate(185%);
   -webkit-backdrop-filter: blur(22px) saturate(185%);
 }
 
-.hud-widget.style-liquidglass .hud-widget-header {
-  border-bottom: 1px solid rgba(255, 255, 255, 0.16);
-  text-transform: none;
-  letter-spacing: 0.01em;
-  font-weight: 600;
-}
-
-/* Reticle widgets stay frameless so center view is unobstructed */
-.hud-widget.widget-type-reticle {
+/* Truly Frameless Modules (Reticle, Compass Ribbon, Halo Shield Arc, Halo Motion Radar, Arc Reactor Battery) */
+.hud-widget.widget-type-reticle,
+.hud-widget.widget-type-compass,
+.hud-widget.style-halo.widget-type-battery.no-header,
+.hud-widget.style-halo.widget-type-gestures.no-header,
+.hud-widget.style-ironman.widget-type-battery.no-header {
   background: transparent !important;
   border-color: transparent !important;
   box-shadow: none !important;
   backdrop-filter: none !important;
+  -webkit-backdrop-filter: none !important;
   clip-path: none !important;
 }
 .hud-widget.widget-type-reticle::before,
-.hud-widget.widget-type-reticle::after {
+.hud-widget.widget-type-reticle::after,
+.hud-widget.widget-type-compass::before,
+.hud-widget.widget-type-compass::after,
+.hud-widget.style-halo.widget-type-battery.no-header::before,
+.hud-widget.style-halo.widget-type-battery.no-header::after,
+.hud-widget.style-halo.widget-type-gestures.no-header::before,
+.hud-widget.style-halo.widget-type-gestures.no-header::after,
+.hud-widget.style-ironman.widget-type-battery.no-header::before,
+.hud-widget.style-ironman.widget-type-battery.no-header::after {
   display: none !important;
 }
 
 /* ============================================================================
-   WIDGET INTERNAL STRUCTURE
+   WIDGET HEADER & BODY
    ============================================================================ */
 
 .hud-widget-header {
   display: flex;
   align-items: center;
-  justify-content: space-between;
   padding: 4px 8px;
-  font-size: 9.5px;
+  font-size: 9px;
   font-weight: 700;
-  letter-spacing: 0.09em;
+  letter-spacing: 0.1em;
   text-transform: uppercase;
   color: var(--w-accent);
   flex-shrink: 0;
   gap: 5px;
+  border-bottom: 1px solid color-mix(in srgb, var(--w-accent) 16%, transparent);
+}
+
+.hud-header-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: var(--w-accent);
+  box-shadow: 0 0 6px var(--w-accent);
+  flex-shrink: 0;
+}
+
+.style-halo .hud-header-dot {
+  border-radius: 0;
+  transform: rotate(45deg);
+  background: var(--w-secondary);
+}
+
+.hud-widget-title-text {
+  flex: 1;
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.style-modern .hud-widget-header,
+.style-liquidglass .hud-widget-header {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-weight: 600;
+  border-bottom-color: rgba(255, 255, 255, 0.1);
 }
 
 .hud-widget-header .header-badge {
   font-family: var(--font-mono);
-  font-size: 8.5px;
+  font-size: 8px;
   padding: 1px 5px;
   border-radius: 99px;
   background: color-mix(in srgb, var(--w-accent) 18%, transparent);
   color: var(--w-text);
   white-space: nowrap;
+}
+
+.style-halo .hud-widget-header .header-badge {
+  border-radius: 2px;
+  border: 1px solid color-mix(in srgb, var(--w-accent) 40%, transparent);
 }
 
 .hud-widget-body {
@@ -262,49 +371,106 @@
   flex-direction: column;
   gap: 4px;
   overflow: hidden;
-  font-size: 10.5px;
+  font-size: 10px;
 }
 
-/* Crisp proportional stereo scaling inside Cardboard dual-eye lenses */
-.cardboard-active .hud-widget {
-  min-width: 56px;
-  min-height: 30px;
+.hud-widget.no-header .hud-widget-body {
+  padding: 4px 6px;
 }
-.cardboard-active .hud-widget-header {
-  padding: 2px 5px;
-  font-size: 7px;
-  letter-spacing: 0.05em;
-}
-.cardboard-active .hud-widget-header .header-badge {
-  font-size: 6.5px;
-  padding: 0 3px;
-}
-.cardboard-active .hud-widget-body {
-  padding: 3px 5px;
-  gap: 2px;
-  font-size: 7.5px;
-}
-.cardboard-active .battery-pct { font-size: 12px; }
-.cardboard-active .battery-bar-track { height: 5px; }
-.cardboard-active .ai-orb { width: 18px; height: 18px; }
-.cardboard-active .ai-msg,
-.cardboard-active .notif-body,
-.cardboard-active .msg-bubble,
-.cardboard-active .vision-target-row { font-size: 7px; padding: 2px 4px; }
-.cardboard-active .call-caller { font-size: 8.5px; }
-.cardboard-active .call-sub { font-size: 6.5px; }
-.cardboard-active .call-btn { font-size: 7px; padding: 2px 4px; }
-.cardboard-active .hud-chip-btn { font-size: 6.5px; padding: 1px 4px; }
-.cardboard-active .hud-inline-input { font-size: 7px; padding: 2px 4px; }
-.cardboard-active .tel-cell { padding: 2px 3px; }
-.cardboard-active .tel-cell span { font-size: 6px; }
-.cardboard-active .tel-cell strong { font-size: 8px; }
-.cardboard-active .radar-circle { width: 44px; height: 44px; }
 
-/* Battery Widget */
-.battery-readout {
+/* ============================================================================
+   BATTERY: IRON MAN ARC REACTOR RING vs HALO MJOLNIR SHIELD ARC
+   ============================================================================ */
+
+.arc-battery-wrap {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+}
+
+.arc-battery-svg {
+  width: 100%;
+  height: 100%;
+  max-width: 120px;
+  max-height: 120px;
+}
+
+/* Halo MJOLNIR Top-Brow Energy Shield Bar */
+.halo-shield-hud {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 3px;
+}
+
+.halo-shield-top-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  letter-spacing: 0.12em;
+  color: var(--w-accent);
+  padding: 0 12px;
+}
+
+.halo-shield-pct {
+  color: #8be0ff;
+  font-weight: 800;
+  font-size: 10px;
+}
+
+.halo-shield-bar-shell {
   display: flex;
   align-items: center;
+  gap: 4px;
+  height: 16px;
+}
+
+.halo-shield-wing {
+  width: 14px;
+  height: 10px;
+  border-top: 2px solid var(--w-accent);
+  opacity: 0.85;
+}
+.halo-shield-wing.left { border-left: 2px solid var(--w-accent); transform: skewX(-28deg); }
+.halo-shield-wing.right { border-right: 2px solid var(--w-accent); transform: skewX(28deg); }
+
+.halo-shield-track {
+  flex: 1;
+  height: 100%;
+  position: relative;
+  background: rgba(10, 22, 32, 0.55);
+  border: 1.2px solid color-mix(in srgb, var(--w-accent) 70%, transparent);
+  clip-path: polygon(12px 0, calc(100% - 12px) 0, 100% 100%, 0 100%);
+  overflow: hidden;
+}
+
+.halo-shield-fill {
+  height: 100%;
+  background: linear-gradient(90deg, rgba(64, 180, 255, 0.85), var(--shield-col, #64c8ff), #b8eeff);
+  box-shadow: 0 0 14px rgba(100, 200, 255, 0.7);
+  transition: width 0.35s ease;
+}
+
+.halo-shield-fill.low {
+  background: linear-gradient(90deg, #dc2626, #ff5247);
+  animation: pulseWarn 0.8s infinite;
+}
+
+.halo-shield-ticks {
+  position: absolute;
+  inset: 0;
+  background: repeating-linear-gradient(90deg, transparent 0 18px, rgba(0, 0, 0, 0.35) 18px 20px);
+  pointer-events: none;
+}
+
+.battery-readout {
+  display: flex;
+  align-items: baseline;
   justify-content: space-between;
   gap: 6px;
 }
@@ -317,20 +483,18 @@
   line-height: 1;
 }
 
-.battery-bar-track {
-  width: 100%;
-  height: 9px;
-  border-radius: 99px;
-  background: rgba(255, 255, 255, 0.12);
-  overflow: hidden;
-  position: relative;
+.battery-eta {
+  font-size: 9.5px;
+  opacity: 0.72;
+  font-family: var(--font-mono);
 }
 
-.style-halo .battery-bar-track {
-  height: 12px;
-  border-radius: 2px;
-  clip-path: polygon(6px 0, 100% 0, calc(100% - 6px) 100%, 0 100%);
-  border: 1px solid color-mix(in srgb, var(--w-accent) 60%, transparent);
+.battery-bar-track {
+  width: 100%;
+  height: 7px;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
 }
 
 .battery-bar-fill {
@@ -341,31 +505,467 @@
 
 .battery-bar-fill.low {
   background: #ef4444;
-  animation: pulseWarn 1.1s infinite;
+  animation: pulseWarn 1s infinite;
 }
 
 @keyframes pulseWarn {
   0%, 100% { opacity: 1; }
-  50% { opacity: 0.45; }
+  50% { opacity: 0.4; }
 }
 
-/* Notifications Widget */
+/* ============================================================================
+   NEW MODULE: COMPASS RIBBON (Frameless Floating Horizon Tape)
+   ============================================================================ */
+
+.compass-ribbon {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 2px;
+}
+
+.compass-center-readout {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  color: var(--w-accent);
+}
+
+.compass-center-readout strong {
+  color: var(--w-text);
+  font-weight: 800;
+}
+
+.compass-wp-dist {
+  font-style: normal;
+  font-size: 8.5px;
+  color: var(--w-secondary);
+  opacity: 0.92;
+}
+
+.compass-tape {
+  position: relative;
+  height: 18px;
+  width: 100%;
+  border-bottom: 1px solid color-mix(in srgb, var(--w-accent) 42%, transparent);
+  -webkit-mask-image: linear-gradient(90deg, transparent, black 14%, black 86%, transparent);
+  mask-image: linear-gradient(90deg, transparent, black 14%, black 86%, transparent);
+}
+
+.compass-caret {
+  position: absolute;
+  left: 50%;
+  bottom: -1px;
+  width: 0;
+  height: 0;
+  transform: translateX(-50%);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 5px solid var(--w-secondary);
+}
+
+.compass-tick {
+  position: absolute;
+  bottom: 0;
+  transform: translateX(-50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 7.5px;
+  color: color-mix(in srgb, var(--w-text) 65%, transparent);
+}
+
+.compass-tick i {
+  width: 1px;
+  height: 4px;
+  background: color-mix(in srgb, var(--w-accent) 45%, transparent);
+}
+
+.compass-tick.major {
+  color: var(--w-accent);
+  font-weight: 700;
+  font-size: 8.5px;
+}
+
+.compass-tick.major i {
+  height: 6px;
+  width: 1.5px;
+  background: var(--w-accent);
+}
+
+.compass-wp {
+  position: absolute;
+  top: 0;
+  transform: translateX(-50%);
+  color: var(--w-secondary);
+  font-size: 9px;
+  text-shadow: 0 0 8px var(--w-secondary);
+}
+
+/* ============================================================================
+   NEW MODULE: TACTICAL MINI-MAP
+   ============================================================================ */
+
+.hud-map-stage {
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+  gap: 4px;
+}
+
+.hud-map-svg {
+  flex: 1;
+  width: 100%;
+  min-height: 54px;
+  border-radius: 7px;
+  background: rgba(2, 8, 14, 0.45);
+  border: 1px solid color-mix(in srgb, var(--w-accent) 20%, transparent);
+}
+
+.style-halo .hud-map-svg {
+  background: rgba(11, 18, 12, 0.56);
+  border-radius: 2px;
+}
+
+.style-liquidglass .hud-map-svg {
+  background: rgba(255, 255, 255, 0.08);
+  border-radius: 12px;
+}
+
+.hud-map-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.map-wp-info {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--w-secondary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.map-btns {
+  display: flex;
+  gap: 3px;
+}
+
+/* ============================================================================
+   NEW MODULE: BIOMETRICS & LIVE ECG
+   ============================================================================ */
+
+.vitals-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.vitals-bpm {
+  display: flex;
+  align-items: baseline;
+  gap: 3px;
+}
+
+.vitals-bpm strong {
+  font-family: var(--font-mono);
+  font-size: 19px;
+  font-weight: 800;
+  color: var(--w-accent);
+  line-height: 1;
+}
+
+.vitals-bpm span {
+  font-size: 8.5px;
+  opacity: 0.72;
+  font-family: var(--font-mono);
+}
+
+.vitals-subgrid {
+  display: flex;
+  gap: 8px;
+  font-family: var(--font-mono);
+}
+
+.vitals-subgrid > div {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  line-height: 1.1;
+}
+
+.vitals-subgrid span {
+  font-size: 7px;
+  opacity: 0.62;
+}
+
+.vitals-subgrid b {
+  font-size: 9.5px;
+  color: var(--w-secondary);
+}
+
+.vitals-ecg-svg {
+  width: 100%;
+  height: 28px;
+  flex-shrink: 0;
+}
+
+.ecg-line {
+  stroke-dasharray: 220;
+  stroke-dashoffset: 220;
+  animation: ecgSweep 2.2s linear infinite;
+  filter: drop-shadow(0 0 4px var(--w-accent));
+}
+
+@keyframes ecgSweep {
+  0% { stroke-dashoffset: 220; opacity: 0.4; }
+  50% { opacity: 1; }
+  100% { stroke-dashoffset: -220; opacity: 0.4; }
+}
+
+.vitals-meta-row {
+  display: flex;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 8px;
+  opacity: 0.75;
+}
+
+/* ============================================================================
+   NEW MODULE: WEATHER & ATMO
+   ============================================================================ */
+
+.weather-hero {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.weather-temp-group {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.weather-temp {
+  font-size: 18px;
+  font-weight: 800;
+  font-family: var(--font-mono);
+  color: var(--w-accent);
+}
+
+.weather-cond {
+  font-size: 9px;
+  opacity: 0.78;
+}
+
+.weather-stats {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 3px;
+  font-family: var(--font-mono);
+}
+
+.weather-stats > div {
+  display: flex;
+  justify-content: space-between;
+  padding: 2px 4px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.22);
+  font-size: 8px;
+}
+
+.weather-stats span { opacity: 0.62; }
+.weather-stats b { color: var(--w-secondary); }
+
+/* ============================================================================
+   NEW MODULE: CHRONO & MISSION TIMER
+   ============================================================================ */
+
+.chrono-wrap {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  height: 100%;
+}
+
+.chrono-time-block {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.1;
+}
+
+.chrono-time {
+  font-family: var(--font-mono);
+  font-size: 16px;
+  font-weight: 800;
+  color: var(--w-accent);
+  letter-spacing: 0.04em;
+}
+
+.chrono-date {
+  font-size: 8.5px;
+  opacity: 0.72;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
+.chrono-timer-block {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+}
+
+.chrono-elapsed {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  color: var(--w-secondary);
+  font-weight: 700;
+}
+
+.chrono-btns {
+  display: flex;
+  gap: 3px;
+}
+
+/* ============================================================================
+   NEW MODULE: SPATIAL AUDIO DECK
+   ============================================================================ */
+
+.media-deck {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex: 1;
+}
+
+.media-spectrum {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  height: 18px;
+  flex-shrink: 0;
+}
+
+.media-spectrum span {
+  width: 2.5px;
+  height: 4px;
+  border-radius: 2px;
+  background: var(--w-accent);
+  opacity: 0.6;
+}
+
+.media-spectrum.active span {
+  opacity: 1;
+  animation: callWave 0.75s ease-in-out infinite;
+}
+.media-spectrum.active span:nth-child(2) { animation-delay: 0.12s; background: var(--w-secondary); }
+.media-spectrum.active span:nth-child(3) { animation-delay: 0.24s; }
+.media-spectrum.active span:nth-child(4) { animation-delay: 0.36s; background: var(--w-secondary); }
+.media-spectrum.active span:nth-child(5) { animation-delay: 0.48s; }
+
+.media-meta {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+
+.media-meta strong {
+  font-size: 10px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.media-meta span {
+  font-size: 8.5px;
+  opacity: 0.68;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.media-controls {
+  display: flex;
+  gap: 3px;
+  flex-shrink: 0;
+}
+
+.media-progress-bar {
+  height: 2.5px;
+  width: 100%;
+  border-radius: 99px;
+  background: rgba(255, 255, 255, 0.14);
+  overflow: hidden;
+}
+
+.media-progress-bar > div {
+  height: 100%;
+  background: linear-gradient(90deg, var(--w-accent), var(--w-secondary));
+  transition: width 0.5s linear;
+}
+
+/* ============================================================================
+   RETICLE ANIMATIONS
+   ============================================================================ */
+
+.reticle-svg {
+  width: 100%;
+  height: 100%;
+  max-width: 220px;
+  max-height: 220px;
+  overflow: visible;
+}
+
+.reticle-spin-slow {
+  animation: arcSpin 22s linear infinite;
+}
+
+.reticle-spin-rev {
+  animation: arcSpin 14s linear infinite reverse;
+}
+
+@keyframes arcSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+/* ============================================================================
+   NOTIFICATIONS, TEXTING, CALLS, AI CORE, VISION, YOUTUBE, RADAR, TELEMETRY
+   ============================================================================ */
+
 .notif-list {
   display: flex;
   flex-direction: column;
-  gap: 5px;
+  gap: 4px;
   overflow-y: auto;
   flex: 1;
 }
 
 .notif-card {
-  padding: 6px 8px;
-  border-radius: 7px;
-  background: rgba(0, 0, 0, 0.28);
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: rgba(0, 0, 0, 0.24);
   border-left: 2px solid var(--w-accent);
   display: flex;
   flex-direction: column;
-  gap: 2px;
+  gap: 1px;
   position: relative;
 }
 
@@ -373,57 +973,49 @@
   background: rgba(255, 255, 255, 0.12);
   border-left: none;
   border: 1px solid rgba(255, 255, 255, 0.22);
-  border-radius: 12px;
+  border-radius: 11px;
 }
 
 .notif-top {
   display: flex;
   justify-content: space-between;
-  font-size: 9.5px;
+  font-size: 8.5px;
   color: var(--w-accent);
   font-weight: 700;
+  padding-right: 12px;
 }
 
 .notif-body {
-  font-size: 10.5px;
+  font-size: 9.5px;
   color: var(--w-text);
-  opacity: 0.92;
-  line-height: 1.3;
+  opacity: 0.9;
+  line-height: 1.28;
 }
 
 .notif-dismiss {
   position: absolute;
-  top: 4px;
-  right: 5px;
+  top: 3px;
+  right: 4px;
   border: none;
   background: transparent;
   color: rgba(255, 255, 255, 0.45);
   cursor: pointer;
-  font-size: 11px;
+  font-size: 10px;
 }
+.notif-dismiss:hover { color: #fff; }
 
-.notif-dismiss:hover {
-  color: #fff;
-}
-
-/* Texting Widget */
-.msg-tabs {
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
+/* Texting */
+.msg-tabs { display: flex; gap: 4px; flex-shrink: 0; }
 .msg-tab {
   border: 1px solid rgba(255, 255, 255, 0.16);
-  background: rgba(0, 0, 0, 0.22);
+  background: rgba(0, 0, 0, 0.2);
   color: var(--w-text);
-  font-size: 10px;
-  padding: 2px 7px;
+  font-size: 9px;
+  padding: 2px 6px;
   border-radius: 99px;
   cursor: pointer;
   opacity: 0.7;
 }
-
 .msg-tab.active {
   opacity: 1;
   border-color: var(--w-accent);
@@ -436,189 +1028,101 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 
 .msg-bubble {
-  max-width: 86%;
-  padding: 4px 7px;
-  border-radius: 8px;
-  font-size: 10.5px;
-  line-height: 1.3;
+  max-width: 88%;
+  padding: 4px 6px;
+  border-radius: 7px;
+  font-size: 9.5px;
+  line-height: 1.28;
 }
-
-.msg-bubble.them {
-  align-self: flex-start;
-  background: rgba(255, 255, 255, 0.11);
-}
-
+.msg-bubble.them { align-self: flex-start; background: rgba(255, 255, 255, 0.1); }
 .msg-bubble.me {
   align-self: flex-end;
-  background: color-mix(in srgb, var(--w-accent) 28%, transparent);
-  border: 1px solid color-mix(in srgb, var(--w-accent) 45%, transparent);
+  background: color-mix(in srgb, var(--w-accent) 24%, transparent);
+  border: 1px solid color-mix(in srgb, var(--w-accent) 40%, transparent);
 }
 
-.msg-quick-row {
-  display: flex;
-  gap: 4px;
-  flex-wrap: nowrap;
-  overflow-x: auto;
-}
+.msg-quick-row { display: flex; gap: 3px; flex-wrap: nowrap; overflow-x: auto; }
 
 .hud-chip-btn {
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  border: 1px solid color-mix(in srgb, var(--w-accent) 32%, rgba(255, 255, 255, 0.2));
   background: rgba(255, 255, 255, 0.08);
   color: var(--w-text);
-  font-size: 9.5px;
+  font-size: 8.5px;
   padding: 2px 6px;
   border-radius: 99px;
   cursor: pointer;
   white-space: nowrap;
+  font-family: inherit;
 }
-
+.style-halo .hud-chip-btn { border-radius: 3px; }
 .hud-chip-btn:hover {
   background: color-mix(in srgb, var(--w-accent) 28%, transparent);
   border-color: var(--w-accent);
 }
 
-.hud-inline-form {
-  display: flex;
-  gap: 4px;
-  flex-shrink: 0;
-}
-
+.hud-inline-form { display: flex; gap: 4px; flex-shrink: 0; }
 .hud-inline-input {
   flex: 1;
   min-width: 0;
-  background: rgba(0, 0, 0, 0.34);
-  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(0, 0, 0, 0.3);
+  border: 1px solid rgba(255, 255, 255, 0.18);
   border-radius: 6px;
-  padding: 4px 7px;
+  padding: 3px 6px;
   color: #fff;
-  font-size: 10.5px;
+  font-size: 9.5px;
   outline: none;
   user-select: text;
 }
+.hud-inline-input:focus { border-color: var(--w-accent); }
 
-.hud-inline-input:focus {
-  border-color: var(--w-accent);
-}
-
-/* Calls Widget */
-.call-header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 6px;
-}
-
-.call-caller {
-  font-size: 13px;
-  font-weight: 700;
-}
-
-.call-sub {
-  font-size: 10px;
-  opacity: 0.78;
-  font-family: var(--font-mono);
-}
-
-.call-wave {
-  display: flex;
-  align-items: center;
-  gap: 3px;
-  height: 18px;
-}
-
-.call-wave span {
-  width: 3px;
-  background: var(--w-accent);
-  border-radius: 2px;
-  animation: callWave 0.9s ease-in-out infinite;
-}
-
+/* Calls */
+.call-header { display: flex; align-items: center; justify-content: space-between; gap: 6px; }
+.call-caller { font-size: 12px; font-weight: 700; }
+.call-sub { font-size: 9px; opacity: 0.76; font-family: var(--font-mono); }
+.call-wave { display: flex; align-items: center; gap: 3px; height: 16px; }
+.call-wave span { width: 2.5px; background: var(--w-accent); border-radius: 2px; animation: callWave 0.9s ease-in-out infinite; }
 .call-wave span:nth-child(2) { animation-delay: 0.15s; }
 .call-wave span:nth-child(3) { animation-delay: 0.3s; }
 .call-wave span:nth-child(4) { animation-delay: 0.45s; }
 .call-wave span:nth-child(5) { animation-delay: 0.6s; }
-
 @keyframes callWave {
   0%, 100% { height: 4px; opacity: 0.5; }
-  50% { height: 17px; opacity: 1; }
+  50% { height: 16px; opacity: 1; }
 }
-
-.call-actions {
-  display: flex;
-  gap: 6px;
-  margin-top: auto;
-}
-
+.call-actions { display: flex; gap: 6px; margin-top: auto; }
 .call-btn {
   flex: 1;
   border: none;
   border-radius: 99px;
   padding: 4px 7px;
-  font-size: 10px;
+  font-size: 9.5px;
   font-weight: 700;
   cursor: pointer;
   color: #fff;
 }
-
 .call-btn.accept { background: #10b981; color: #032117; }
 .call-btn.decline { background: #ef4444; }
 .call-btn.muted { background: rgba(255, 255, 255, 0.16); }
 
-/* AI Core Widget */
-.ai-core-row {
-  display: flex;
-  align-items: center;
-  gap: 8px;
-  flex-shrink: 0;
-}
-
-.ai-orb {
-  width: 28px;
-  height: 28px;
-  border-radius: 50%;
-  flex-shrink: 0;
-  position: relative;
-  display: grid;
-  place-items: center;
-}
-
-.ai-orb.ai-style-ironman {
-  border: 2px solid #38e8ff;
-  box-shadow: 0 0 16px rgba(56, 232, 255, 0.65), inset 0 0 12px rgba(255, 179, 71, 0.5);
-  background: radial-gradient(circle, #ffffff 0%, #38e8ff 36%, rgba(8, 30, 48, 0.9) 75%);
-  animation: arcSpin 6s linear infinite;
-}
-
+/* AI Core */
+.ai-core-row { display: flex; align-items: center; gap: 7px; flex-shrink: 0; }
+.ai-core-svg { width: 28px; height: 28px; flex-shrink: 0; }
+.ai-core-svg.thinking { animation: pulseOrb 0.9s ease-in-out infinite; }
+.ai-orb { width: 24px; height: 24px; border-radius: 50%; flex-shrink: 0; }
 .ai-orb.ai-style-liquidglass {
-  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.92), rgba(125, 211, 252, 0.45) 55%, rgba(255, 255, 255, 0.14));
+  background: radial-gradient(circle at 30% 25%, rgba(255, 255, 255, 0.95), rgba(125, 211, 252, 0.45) 55%, rgba(255, 255, 255, 0.14));
   border: 1px solid rgba(255, 255, 255, 0.65);
-  box-shadow: 0 4px 18px rgba(125, 211, 252, 0.45), inset 0 2px 4px rgba(255, 255, 255, 0.85);
+  box-shadow: 0 4px 16px rgba(125, 211, 252, 0.45);
 }
-
-.ai-orb.ai-style-halo {
-  border: 1.5px solid #59c7ff;
-  background: conic-gradient(from 0deg, rgba(89, 199, 255, 0.8), rgba(12, 34, 58, 0.4), rgba(245, 184, 65, 0.7), rgba(89, 199, 255, 0.8));
-  animation: arcSpin 4s linear infinite;
-}
-
 .ai-orb.ai-style-modern {
-  border: 1.5px solid rgba(255, 255, 255, 0.55);
+  border: 1.5px solid rgba(255, 255, 255, 0.5);
   background: radial-gradient(circle, #34d399 0%, #0f172a 72%);
 }
-
-.ai-orb.thinking {
-  animation: arcSpin 1.1s linear infinite, pulseOrb 0.9s ease-in-out infinite;
-}
-
-@keyframes arcSpin {
-  from { transform: rotate(0deg); }
-  to { transform: rotate(360deg); }
-}
-
+.ai-orb.thinking { animation: pulseOrb 0.85s ease-in-out infinite; }
 @keyframes pulseOrb {
   0%, 100% { filter: brightness(1); }
   50% { filter: brightness(1.45); }
@@ -630,91 +1134,88 @@
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 5px;
-  font-size: 10.5px;
-}
-
-.ai-msg {
-  padding: 5px 7px;
-  border-radius: 7px;
-  line-height: 1.35;
-}
-
-.ai-msg.assistant {
-  background: rgba(255, 255, 255, 0.08);
-  border-left: 2px solid var(--w-accent);
-}
-
-.ai-msg.user {
-  background: color-mix(in srgb, var(--w-secondary) 20%, transparent);
-  align-self: flex-end;
-}
-
-/* Vision Widget */
-.vision-list {
-  display: flex;
-  flex-direction: column;
   gap: 4px;
-  flex: 1;
-  overflow-y: auto;
+  font-size: 9.5px;
 }
+.ai-msg { padding: 4px 6px; border-radius: 6px; line-height: 1.32; }
+.ai-msg.assistant { background: rgba(255, 255, 255, 0.08); border-left: 2px solid var(--w-accent); }
+.ai-msg.user { background: color-mix(in srgb, var(--w-secondary) 20%, transparent); align-self: flex-end; }
 
+/* Vision */
+.vision-list { display: flex; flex-direction: column; gap: 3px; flex: 1; overflow-y: auto; }
 .vision-target-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 6px;
-  padding: 4px 7px;
+  gap: 5px;
+  padding: 3px 6px;
   border-radius: 5px;
-  background: rgba(0, 0, 0, 0.3);
+  background: rgba(0, 0, 0, 0.28);
   border: 1px solid rgba(255, 255, 255, 0.1);
   cursor: pointer;
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: 9px;
 }
-
 .vision-target-row:hover,
 .vision-target-row.locked {
   border-color: var(--w-accent);
   background: color-mix(in srgb, var(--w-accent) 18%, transparent);
 }
 
-/* YouTube Widget */
+/* YouTube */
 .yt-frame-wrap {
   position: relative;
   flex: 1;
-  min-height: 68px;
+  min-height: 60px;
   border-radius: 6px;
   overflow: hidden;
-  background: #000;
+  background: linear-gradient(135deg, rgba(15, 23, 42, 0.9), rgba(14, 116, 144, 0.3));
   border: 1px solid rgba(255, 255, 255, 0.14);
 }
+.yt-fallback-bg {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  padding: 6px;
+  text-align: center;
+  pointer-events: none;
+  z-index: 0;
+}
+.yt-frame-wrap iframe { width: 100%; height: 100%; border: none; display: block; }
+.yt-controls { display: flex; align-items: center; gap: 4px; }
 
-.yt-frame-wrap iframe {
+/* Radar / Halo Motion Tracker */
+.radar-wrap {
   width: 100%;
   height: 100%;
-  border: none;
-  display: block;
-}
-
-.yt-controls {
   display: flex;
+  flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 4px;
 }
 
-/* Gesture Radar (Halo-capable circular radar) */
 .radar-circle {
-  width: 60px;
-  height: 60px;
+  width: 78px;
+  height: 78px;
   border-radius: 50%;
-  margin: auto;
   position: relative;
-  border: 1.5px solid color-mix(in srgb, var(--w-accent) 65%, transparent);
-  background:
-    radial-gradient(circle, color-mix(in srgb, var(--w-accent) 16%, transparent) 0%, rgba(0, 0, 0, 0.45) 70%);
+  border: 1.8px solid color-mix(in srgb, var(--w-accent) 75%, transparent);
+  background: radial-gradient(circle, color-mix(in srgb, var(--w-accent) 16%, transparent) 0%, rgba(4, 12, 10, 0.65) 75%);
+  box-shadow: 0 0 18px color-mix(in srgb, var(--w-accent) 20%, transparent);
   overflow: hidden;
   flex-shrink: 0;
+}
+
+.radar-ring-inner {
+  position: absolute;
+  inset: 24%;
+  border-radius: 50%;
+  border: 1px dashed color-mix(in srgb, var(--w-accent) 36%, transparent);
 }
 
 .radar-circle::before,
@@ -723,9 +1224,8 @@
   position: absolute;
   inset: 50% 0 auto 0;
   height: 1px;
-  background: color-mix(in srgb, var(--w-accent) 30%, transparent);
+  background: color-mix(in srgb, var(--w-accent) 25%, transparent);
 }
-
 .radar-circle::after {
   inset: 0 auto 0 50%;
   width: 1px;
@@ -735,19 +1235,40 @@
 .radar-sweep {
   position: absolute;
   inset: 0;
-  background: conic-gradient(from 0deg, color-mix(in srgb, var(--w-accent) 45%, transparent) 0deg, transparent 70deg);
-  animation: arcSpin 2.6s linear infinite;
+  background: conic-gradient(from 0deg, color-mix(in srgb, var(--w-accent) 44%, transparent) 0deg, transparent 74deg);
+  animation: arcSpin 2.5s linear infinite;
+}
+
+.radar-player-chevron {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 0;
+  height: 0;
+  transform: translate(-50%, -60%);
+  border-left: 4px solid transparent;
+  border-right: 4px solid transparent;
+  border-bottom: 7px solid var(--w-accent);
 }
 
 .radar-blip {
   position: absolute;
-  width: 7px;
-  height: 7px;
+  width: 6px;
+  height: 6px;
   border-radius: 50%;
   background: var(--w-secondary);
-  box-shadow: 0 0 10px var(--w-secondary);
+  box-shadow: 0 0 8px var(--w-secondary);
   transform: translate(-50%, -50%);
   transition: left 0.08s linear, top 0.08s linear;
+}
+.radar-blip.friendly { background: #64c8ff; box-shadow: 0 0 8px #64c8ff; }
+.radar-blip.hostile { background: #ff5247; box-shadow: 0 0 8px #ff5247; animation: pulseWarn 1.4s infinite; }
+
+.radar-caption {
+  font-family: var(--font-mono);
+  font-size: 8.5px;
+  color: var(--w-accent);
+  letter-spacing: 0.08em;
 }
 
 /* Telemetry Grid */
@@ -757,23 +1278,42 @@
   gap: 3px;
   font-family: var(--font-mono);
 }
-
 .tel-cell {
-  background: rgba(0, 0, 0, 0.28);
-  padding: 2px 5px;
+  background: rgba(0, 0, 0, 0.24);
+  padding: 3px 5px;
   border-radius: 4px;
   display: flex;
   flex-direction: column;
   line-height: 1.15;
 }
+.tel-cell span { font-size: 7px; opacity: 0.64; text-transform: uppercase; }
+.tel-cell strong { font-size: 10px; color: var(--w-accent); }
 
-.tel-cell span {
-  font-size: 7.5px;
-  opacity: 0.65;
-  text-transform: uppercase;
-}
+/* ============================================================================
+   CARDBOARD STEREO PROPORTIONAL SCALING (Clean Legibility Inside Both Lenses)
+   ============================================================================ */
 
-.tel-cell strong {
-  font-size: 10.5px;
-  color: var(--w-accent);
-}
+.cardboard-active .hud-widget { min-width: 52px; min-height: 26px; }
+.cardboard-active .hud-widget-header { padding: 2px 5px; font-size: 6.5px; }
+.cardboard-active .hud-widget-header .header-badge { font-size: 6px; padding: 0 3px; }
+.cardboard-active .hud-widget-body { padding: 3px 5px; gap: 2px; font-size: 7px; }
+.cardboard-active .battery-pct,
+.cardboard-active .vitals-bpm strong,
+.cardboard-active .weather-temp,
+.cardboard-active .chrono-time { font-size: 11px; }
+.cardboard-active .halo-shield-bar-shell { height: 11px; }
+.cardboard-active .halo-shield-top-row { font-size: 6px; padding: 0 6px; }
+.cardboard-active .compass-center-readout { font-size: 6.5px; }
+.cardboard-active .compass-tape { height: 12px; }
+.cardboard-active .compass-tick { font-size: 5.5px; }
+.cardboard-active .ai-core-svg { width: 18px; height: 18px; }
+.cardboard-active .ai-orb { width: 16px; height: 16px; }
+.cardboard-active .ai-msg,
+.cardboard-active .notif-body,
+.cardboard-active .msg-bubble,
+.cardboard-active .vision-target-row { font-size: 6.5px; padding: 2px 4px; }
+.cardboard-active .hud-chip-btn { font-size: 6px; padding: 1px 4px; }
+.cardboard-active .hud-inline-input { font-size: 6.5px; padding: 2px 4px; }
+.cardboard-active .tel-cell strong { font-size: 7.5px; }
+.cardboard-active .radar-circle { width: 46px; height: 46px; }
+.cardboard-active .vitals-ecg-svg { height: 18px; }

@@ -499,15 +499,23 @@ export class VisionGestureEngine {
 
     const isCardboard =
       this.store.state.mode === 'vr' || this.store.state.studioPreview === 'cardboard';
+    const opt = this.store.state.preset.optics || {};
+    const eyeW = isCardboard ? cw / 2 : cw;
+    // Exact optical center IPD shift matching WebGL2 & Android GLES2 shader (u_ipd = ipdOffset * 0.0025)
+    // Positive ipdOffset (wider IPD) shifts Left lens center LEFT (-px) and Right lens center RIGHT (+px)
+    const ipdShiftPx = isCardboard ? (opt.ipdOffset || 0) * 0.0025 * (eyeW * 0.5) : 0;
+    const stereoBase = 5 * (opt.stereoDepth ?? 1.2) * ((opt.ipdMm ?? 64) / 64) * dpr;
+
     const eyes = isCardboard
       ? [
-          { ox: 0, w: cw / 2, parallax: 6 * dpr },
-          { ox: cw / 2, w: cw / 2, parallax: -6 * dpr }
+          { ox: 0, w: eyeW, shift: -ipdShiftPx + stereoBase },
+          { ox: eyeW, w: eyeW, shift: ipdShiftPx - stereoBase }
         ]
-      : [{ ox: 0, w: cw, parallax: 0 }];
+      : [{ ox: 0, w: cw, shift: 0 }];
 
     const theme = this.store.state.preset.theme;
-    const accent = this.store.state.preset.accent || '#38e8ff';
+    const accent = this.store.state.preset.accent || '#38f2ff';
+    const secondary = this.store.state.preset.secondary || '#ffaa2c';
 
     for (const eye of eyes) {
       ctx.save();
@@ -516,37 +524,50 @@ export class VisionGestureEngine {
       ctx.clip();
 
       for (const d of detections) {
-        const bx = eye.ox + d.x * eye.w + eye.parallax;
+        const bx = eye.ox + d.x * eye.w + eye.shift;
         const by = d.y * ch;
         const bw = d.w * eye.w;
         const bh = d.h * ch;
         const corner = Math.min(14 * dpr, bw * 0.25, bh * 0.25);
         const isLocked = this.store.state.vision.lockedTarget?.id === d.id;
-        const stroke = isLocked ? '#ffb347' : (theme === 'liquidglass' ? 'rgba(255,255,255,0.85)' : accent);
+        const stroke = isLocked ? secondary : (theme === 'liquidglass' ? 'rgba(255,255,255,0.85)' : accent);
 
         ctx.strokeStyle = stroke;
-        ctx.lineWidth = (isLocked ? 2.2 : 1.5) * dpr;
+        ctx.lineWidth = (isLocked ? 2.2 : 1.4) * dpr;
 
-        // Tactical corner brackets
-        ctx.beginPath();
-        // Top-left
-        ctx.moveTo(bx, by + corner); ctx.lineTo(bx, by); ctx.lineTo(bx + corner, by);
-        // Top-right
-        ctx.moveTo(bx + bw - corner, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by + corner);
-        // Bottom-right
-        ctx.moveTo(bx + bw, by + bh - corner); ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx + bw - corner, by + bh);
-        // Bottom-left
-        ctx.moveTo(bx + corner, by + bh); ctx.lineTo(bx, by + bh); ctx.lineTo(bx, by + bh - corner);
-        ctx.stroke();
+        if (theme === 'halo') {
+          // UNSC Spartan diamond-tick tactical target box
+          const cx = bx + bw / 2;
+          const cy = by + bh / 2;
+          ctx.beginPath();
+          ctx.moveTo(bx + corner, by); ctx.lineTo(bx, by + corner);
+          ctx.moveTo(bx + bw - corner, by); ctx.lineTo(bx + bw, by + corner);
+          ctx.moveTo(bx + bw, by + bh - corner); ctx.lineTo(bx + bw - corner, by + bh);
+          ctx.moveTo(bx, by + bh - corner); ctx.lineTo(bx + corner, by + bh);
+          ctx.stroke();
+          // Center reticle diamond
+          const dr = 5 * dpr;
+          ctx.beginPath();
+          ctx.moveTo(cx, cy - dr); ctx.lineTo(cx + dr, cy); ctx.lineTo(cx, cy + dr); ctx.lineTo(cx - dr, cy);
+          ctx.closePath();
+          ctx.stroke();
+        } else {
+          // Sleek holographic corner brackets
+          ctx.beginPath();
+          ctx.moveTo(bx, by + corner); ctx.lineTo(bx, by); ctx.lineTo(bx + corner, by);
+          ctx.moveTo(bx + bw - corner, by); ctx.lineTo(bx + bw, by); ctx.lineTo(bx + bw, by + corner);
+          ctx.moveTo(bx + bw, by + bh - corner); ctx.lineTo(bx + bw, by + bh); ctx.lineTo(bx + bw - corner, by + bh);
+          ctx.moveTo(bx + corner, by + bh); ctx.lineTo(bx, by + bh); ctx.lineTo(bx, by + bh - corner);
+          ctx.stroke();
+        }
 
-        // Subtle label tag
         const labelText = `${d.label} ${Math.round(d.confidence * 100)}% · ${d.distM}m`;
-        ctx.font = `600 ${Math.round(10 * dpr)}px "JetBrains Mono", monospace`;
+        ctx.font = `600 ${Math.round(9.5 * dpr)}px "JetBrains Mono", monospace`;
         const tw = ctx.measureText(labelText).width;
-        ctx.fillStyle = 'rgba(4, 12, 20, 0.72)';
-        ctx.fillRect(bx, Math.max(2, by - 18 * dpr), tw + 10 * dpr, 16 * dpr);
+        ctx.fillStyle = theme === 'halo' ? 'rgba(17, 26, 20, 0.78)' : 'rgba(4, 12, 20, 0.65)';
+        ctx.fillRect(bx, Math.max(2, by - 17 * dpr), tw + 10 * dpr, 15 * dpr);
         ctx.fillStyle = stroke;
-        ctx.fillText(labelText, bx + 5 * dpr, Math.max(13 * dpr, by - 6 * dpr));
+        ctx.fillText(labelText, bx + 5 * dpr, Math.max(12 * dpr, by - 6 * dpr));
       }
 
       ctx.restore();

@@ -1,11 +1,21 @@
 /**
  * AETHER HUD — Main Application Controller
- * Coordinates Desktop Studio Customizer, Mobile Cardboard VR Auto-Switch,
- * Text Copy/Paste Share Modal, Camera Selection, Battery API, Gyroscope,
- * Native Android Bridge, and Gesture Simulator.
+ * Coordinates:
+ *  - Elevated Desktop Website Studio (Modules, Layers, 3D Inspector, Custom Theme Builder, IPD & Optics)
+ *  - Simplified Phone Home Screen (Hero VR Launch, Themes + Custom Theme Creator, 1-Tap Module Toggles, IPD & FOV)
+ *  - Streamlined Auto-Dimming Cardboard VR Overlay
+ *  - Live Device Sensors (Battery, Gyroscope, Geolocation) & Dynamic HUD Simulation Tick
+ *  - Native Android Bridge & AETHER1 Text Copy/Paste Sync
  */
 
-import { BUILTIN_PRESETS, HUD_STYLES, WIDGET_CATALOG } from './core/presets.js';
+import {
+  BUILTIN_PRESETS,
+  CUSTOM_THEME_PALETTES,
+  FONT_OPTIONS,
+  FRAME_STYLES,
+  HUD_STYLES,
+  WIDGET_CATALOG
+} from './core/presets.js';
 import { HudStore } from './core/store.js';
 import { HudAiEngine } from './core/ai-engine.js';
 import { VisionGestureEngine } from './core/vision-gestures.js';
@@ -22,12 +32,17 @@ const visionOverlayCanvas = document.getElementById('vision-overlay-canvas');
 const eyeLeftEl = document.getElementById('hud-eye-left');
 const eyeRightEl = document.getElementById('hud-eye-right');
 const gridGuidesEl = document.getElementById('stage-grid-guides');
+const fovGuidesEl = document.getElementById('stage-fov-guides');
+const fovRingLeft = document.getElementById('fov-ring-left');
+const fovRingRight = document.getElementById('fov-ring-right');
 
 const leftPanelBody = document.getElementById('left-panel-body');
 const rightPanelBody = document.getElementById('right-panel-body');
+const phoneHomeBody = document.getElementById('phone-home-body');
 const cameraSelectEl = document.getElementById('camera-select');
-const vrCameraSelectEl = document.getElementById('vr-camera-select');
 const latencyChipEl = document.getElementById('latency-chip');
+const studioIpdChipEl = document.getElementById('studio-ipd-chip');
+const vrFloatingEl = document.getElementById('vr-floating-controls');
 const toastEl = document.getElementById('toast-el');
 
 // Share Modal DOM
@@ -46,13 +61,48 @@ const visionGesture = new VisionGestureEngine(
 const aiEngine = new HudAiEngine(store, {
   switchNextCamera: () => passthrough.switchNextCamera()
 });
-const widgetRenderer = new HudWidgetRenderer(store, eyeLeftEl, eyeRightEl, aiEngine, visionGesture);
+const widgetRenderer = new HudWidgetRenderer(store, eyeLeftEl, eyeRightEl, aiEngine, visionGesture, viewportStage);
 
 let leftTab = 'widgets'; // 'widgets' | 'layers'
 let rightTab = 'widget'; // 'widget' | 'theme' | 'optics'
+let moduleSearchQuery = '';
+let homeCustomBuilderOpen = false;
+let vrIdleTimer = null;
+
+function esc(str) {
+  return String(str ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;');
+}
 
 // ============================================================================
-// REAL DEVICE SENSORS: BATTERY API, GYROSCOPE, CALL TIMER, NATIVE ANDROID HOOKS
+// CRISP MONOCHROME SVG ICONS FOR STUDIO MODULE CATALOG
+// ============================================================================
+
+const SVG_ICONS = {
+  map: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="3 6 9 3 15 6 21 3 21 18 15 21 9 18 3 21"/><line x1="9" y1="3" x2="9" y2="18"/><line x1="15" y1="6" x2="15" y2="21"/></svg>',
+  compass: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>',
+  crosshair: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><line x1="22" y1="12" x2="18" y2="12"/><line x1="6" y1="12" x2="2" y2="12"/><line x1="12" y1="6" x2="12" y2="2"/><line x1="12" y1="22" x2="12" y2="18"/></svg>',
+  heart: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>',
+  cloud: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></svg>',
+  clock: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/></svg>',
+  music: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></svg>',
+  battery: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="7" width="16" height="10" rx="2"/><line x1="22" y1="11" x2="22" y2="13"/></svg>',
+  sparkles: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m12 3-1.9 5.8a2 2 0 0 1-1.3 1.3L3 12l5.8 1.9a2 2 0 0 1 1.3 1.3L12 21l1.9-5.8a2 2 0 0 1 1.3-1.3L21 12l-5.8-1.9a2 2 0 0 1-1.3-1.3Z"/></svg>',
+  scan: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/></svg>',
+  play: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polygon points="6 4 20 12 6 20 6 4"/></svg>',
+  bell: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
+  message: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>',
+  phone: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 16.92v3a2 2 0 0 1-2.18 2A19.79 19.79 0 0 1 11.19 19a19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72c.13.96.37 1.9.7 2.81a2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45c.91.33 1.85.57 2.81.7A2 2 0 0 1 22 16.92z"/></svg>',
+  radar: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="5"/><line x1="12" y1="12" x2="18" y2="6"/></svg>',
+  activity: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><path d="M7 14l3-4 4 4 3-5"/></svg>',
+  type: '<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><polyline points="4 7 4 4 20 4 20 7"/><line x1="9" y1="20" x2="15" y2="20"/><line x1="12" y1="4" x2="12" y2="20"/></svg>'
+};
+
+// ============================================================================
+// REAL DEVICE SENSORS & LIVE DYNAMIC SIMULATION HEARTBEAT
 // ============================================================================
 
 async function initBatteryApi() {
@@ -97,25 +147,56 @@ async function initBatteryApi() {
 function initGyroscope() {
   window.addEventListener('deviceorientation', (e) => {
     if (e.alpha == null && e.beta == null) return;
+    const alpha = e.alpha || 0;
     store.state.telemetry.gyro = {
-      alpha: e.alpha || 0,
+      alpha,
       beta: e.beta || 45,
       gamma: e.gamma || 0,
       active: true
     };
-    widgetRenderer.render(['telemetry']);
+    store.state.nav.heading = (360 - alpha) % 360;
+    widgetRenderer.render(['telemetry', 'nav']);
   });
 }
 
-// Active call timer
+// Live 1Hz dynamic HUD heartbeat (chrono, calls, media progress, subtle nav/vitals life)
 setInterval(() => {
-  if (store.state.call.status === 'active') {
-    store.state.call.durationSec += 1;
-    store.emit(['call']);
+  const s = store.state;
+  const changed = [];
+
+  if (s.call.status === 'active') {
+    s.call.durationSec += 1;
+    changed.push('call');
+  }
+
+  if (s.chrono.running) {
+    s.chrono.elapsedSec += 1;
+    changed.push('chrono');
+  } else if (s.preset.widgets.some((w) => w.type === 'clock' && w.visible)) {
+    changed.push('chrono');
+  }
+
+  if (s.media.playing) {
+    s.media.progress = (s.media.progress + 0.008) % 1;
+    changed.push('media');
+  }
+
+  // Gentle realistic heading/vitals life when gyro isn't driving it
+  if (!s.telemetry.gyro.active) {
+    s.nav.heading = (s.nav.heading + 1.4) % 360;
+    changed.push('nav');
+  }
+
+  const bpmDrift = Math.round(Math.sin(Date.now() * 0.0011) * 3);
+  s.vitals.bpm = 72 + bpmDrift;
+  changed.push('vitals');
+
+  if (changed.length && s.mode !== 'home') {
+    widgetRenderer.render(changed);
   }
 }, 1000);
 
-// Expose hooks for Native Android Kotlin app to push live notifications, battery & latency!
+// Native Android Bridge Callbacks
 window.AetherHudReceive = {
   pushNotification(app, title, body) {
     store.pushNotification({ app, title, body, priority: 'high' });
@@ -123,7 +204,7 @@ window.AetherHudReceive = {
   updateNativeLatency(latencyMs, fps) {
     store.state.telemetry.passthroughLatencyMs = Math.round(latencyMs);
     store.state.telemetry.fps = Math.round(fps);
-    store.state.telemetry.pipeline = 'Native Camera2 + GLES3 OES';
+    store.state.telemetry.pipeline = 'Native Camera2 + GLES2 OES';
     store.emit(['telemetry']);
   },
   onNativeCamerasReady(activeId) {
@@ -147,29 +228,308 @@ window.AetherHudReceive = {
 };
 
 // ============================================================================
-// UI RENDERING: LEFT SIDEBAR, RIGHT INSPECTOR, TOPBAR, CAMERA DROPDOWN
+// IPD PRESETS & HELPERS
 // ============================================================================
 
-const ICONS = {
-  battery: '⚡',
-  crosshair: '◎',
-  sparkles: '✦',
-  scan: '⌖',
-  play: '▶',
-  bell: '🔔',
-  message: '💬',
-  phone: '📞',
-  hand: '✋',
-  activity: '◈',
-  type: 'T'
-};
+const CARDBOARD_IPD_PRESETS = [
+  { name: 'CB v1 (60mm)', mm: 60, k1: 0.34, k2: 0.14 },
+  { name: 'CB v2 (64mm)', mm: 64, k1: 0.22, k2: 0.08 },
+  { name: 'Wide (68mm)', mm: 68, k1: 0.22, k2: 0.08 },
+  { name: 'XL (72mm)', mm: 72, k1: 0.18, k2: 0.06 }
+];
+let currentIpdPresetIdx = 1;
+
+function applyCardboardIpdPreset(idx) {
+  currentIpdPresetIdx = ((idx % CARDBOARD_IPD_PRESETS.length) + CARDBOARD_IPD_PRESETS.length) % CARDBOARD_IPD_PRESETS.length;
+  const p = CARDBOARD_IPD_PRESETS[currentIpdPresetIdx];
+  store.updateOptics({ ipdMm: p.mm, k1: p.k1, k2: p.k2 });
+  store.showToast(`IPD Calibrated: ${p.name}`);
+}
+
+function updateIpdReadouts() {
+  const opt = store.state.preset.optics;
+  const mm = Number(opt.ipdMm ?? 64).toFixed(opt.ipdMm % 1 ? 1 : 0);
+  const vrIpdBtn = document.getElementById('btn-vr-ipd');
+  if (vrIpdBtn) vrIpdBtn.textContent = `${mm}mm`;
+  if (studioIpdChipEl) {
+    studioIpdChipEl.textContent = `IPD ${mm}mm · ${opt.visorCurve ?? 22}° 3D`;
+  }
+  // Shift Cardboard FOV guide rings identically to HUD IPD shift!
+  const shiftPct = (opt.ipdOffset || 0) * 0.125;
+  if (fovRingLeft) fovRingLeft.style.transform = `translateX(${(-shiftPct).toFixed(2)}%)`;
+  if (fovRingRight) fovRingRight.style.transform = `translateX(${(shiftPct).toFixed(2)}%)`;
+}
+
+// ============================================================================
+// SIMPLIFIED PHONE HOME SCREEN RENDERER
+// ============================================================================
+
+const HOME_QUICK_MODULES = [
+  { type: 'map', label: 'Tactical Map' },
+  { type: 'compass', label: 'Compass' },
+  { type: 'reticle', label: 'Reticle' },
+  { type: 'battery', label: 'Battery / Shield' },
+  { type: 'ai', label: 'AI Core' },
+  { type: 'vitals', label: 'Biometrics' },
+  { type: 'weather', label: 'Weather' },
+  { type: 'media', label: 'Audio Deck' },
+  { type: 'clock', label: 'Chrono' },
+  { type: 'vision', label: 'Vision Scan' },
+  { type: 'notifications', label: 'Alerts' },
+  { type: 'youtube', label: 'YouTube' },
+  { type: 'texting', label: 'SMS' },
+  { type: 'calls', label: 'Calls' },
+  { type: 'gestures', label: 'Radar' }
+];
+
+function renderPhoneHome() {
+  if (!phoneHomeBody) return;
+  const s = store.state;
+  const preset = s.preset;
+  const opt = preset.optics;
+  const visibleCount = preset.widgets.filter((w) => w.visible).length;
+  const devs = s.camera.devices || [];
+
+  const camOptions = s.isNativeAndroid
+    ? (devs.length
+        ? devs.map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === s.camera.selectedDeviceId ? 'selected' : ''}>${esc(d.label)}</option>`).join('')
+        : `<option value="0">Rear Primary Camera</option>`)
+    : [
+        `<option value="__rear__" ${s.camera.facingMode !== 'user' ? 'selected' : ''}>Rear Camera (Auto)</option>`,
+        `<option value="__front__" ${s.camera.facingMode === 'user' ? 'selected' : ''}>Front Camera (Auto)</option>`,
+        ...devs.map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === s.camera.selectedDeviceId ? 'selected' : ''}>${esc(d.label)}</option>`)
+      ].join('');
+
+  phoneHomeBody.innerHTML = `
+    <header class="home-header">
+      <div class="brand-group">
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </div>
+        <div class="brand-title">
+          <h1>AETHER HUD</h1>
+          <span>Cardboard 3D Visor</span>
+        </div>
+      </div>
+      <div class="home-header-actions">
+        <button type="button" class="btn btn-sm" id="home-btn-paste">Sync Code</button>
+        <button type="button" class="btn btn-sm" id="home-btn-studio">Editor</button>
+      </div>
+    </header>
+
+    <div class="home-grid">
+      <div class="home-col">
+        <!-- HERO LAUNCH CARD -->
+        <div class="home-card home-hero-card">
+          <div class="home-hero-top">
+            <div>
+              <div class="home-hero-title">${esc(preset.name)}</div>
+              <div class="home-hero-sub">${esc(preset.customThemeId ? `Custom Theme · ${FRAME_STYLES[preset.frameStyle]?.name || preset.frameStyle}` : (HUD_STYLES[preset.theme]?.tagline || 'Custom 3D Curved Visor'))}</div>
+            </div>
+            <span class="ipd-toolbar-chip" id="home-hero-ipd-badge">IPD ${opt.ipdMm}mm</span>
+          </div>
+          <div class="home-hero-stats">
+            <span class="home-stat-pill">${visibleCount} Active Modules</span>
+            <span class="home-stat-pill" id="home-hero-curve-badge">${opt.visorCurve ?? 22}° 3D Curve</span>
+            <span class="home-stat-pill">${s.isNativeAndroid ? '<30ms Native Cam' : (s.camera.active ? 'Camera Live' : 'Ready for Cam')}</span>
+          </div>
+          <button type="button" class="home-launch-btn" id="btn-home-launch-vr">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2"><path d="M2 8a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2h-4.5l-2-3h-3l-2 3H4a2 2 0 0 1-2-2Z"/><circle cx="8" cy="12" r="2"/><circle cx="16" cy="12" r="2"/></svg>
+            Enter Cardboard VR
+          </button>
+        </div>
+
+        <!-- THEMES & CUSTOM THEMES -->
+        <div class="home-card">
+          <div class="section-label">
+            <span>Visor Themes</span>
+            <button type="button" class="btn btn-sm" id="home-toggle-custom-btn">${homeCustomBuilderOpen ? 'Close' : '+ Custom Theme'}</button>
+          </div>
+          <div class="home-theme-grid">
+            ${Object.values(HUD_STYLES).map((st) => `
+              <button type="button" class="home-theme-card ${preset.theme === st.id && !preset.customThemeId ? 'active' : ''}"
+                style="--card-accent:${st.accent}" data-home-preset="${st.id}">
+                <div class="home-theme-head">
+                  <strong>${esc(st.shortName)}</strong>
+                  <div class="home-theme-swatches">
+                    <i style="background:${st.accent}"></i>
+                    <i style="background:${st.secondary}"></i>
+                  </div>
+                </div>
+                <span>${esc(st.tagline)}</span>
+              </button>
+            `).join('')}
+            ${s.customThemes.map((ct) => `
+              <button type="button" class="home-theme-card ${preset.customThemeId === ct.id ? 'active' : ''}"
+                style="--card-accent:${ct.accent}" data-home-custom="${esc(ct.id)}">
+                <div class="home-theme-head">
+                  <strong>${esc(ct.name)}</strong>
+                  <div class="home-theme-swatches">
+                    <i style="background:${ct.accent}"></i>
+                    <i style="background:${ct.secondary}"></i>
+                  </div>
+                </div>
+                <span>Custom · ${esc(FRAME_STYLES[ct.frameStyle]?.name || ct.frameStyle)}</span>
+              </button>
+            `).join('')}
+          </div>
+
+          ${homeCustomBuilderOpen ? `
+            <div class="home-custom-builder">
+              <div class="field-row">
+                <label class="field-label">Theme Name</label>
+                <input class="input" id="home-ct-name" placeholder="e.g. Night Recon" value="${esc(preset.name)}" />
+              </div>
+              <div class="grid-3">
+                <div class="field-row">
+                  <label class="field-label">Accent</label>
+                  <input type="color" id="home-ct-accent" value="${preset.accent}" />
+                </div>
+                <div class="field-row">
+                  <label class="field-label">Secondary</label>
+                  <input type="color" id="home-ct-sec" value="${preset.secondary}" />
+                </div>
+                <div class="field-row">
+                  <label class="field-label">Frame</label>
+                  <select class="select" id="home-ct-frame">
+                    ${Object.values(FRAME_STYLES).filter((f) => f.id !== 'auto').map((f) => `
+                      <option value="${f.id}" ${preset.frameStyle === f.id ? 'selected' : ''}>${f.name.split(' ')[0]}</option>
+                    `).join('')}
+                  </select>
+                </div>
+              </div>
+              <button type="button" class="btn btn-primary btn-sm" id="home-ct-save">Save &amp; Apply Custom Theme</button>
+            </div>
+          ` : ''}
+        </div>
+      </div>
+
+      <div class="home-col">
+        <!-- QUICK IPD & 3D FIT -->
+        <div class="home-card">
+          <div class="section-label"><span>Cardboard IPD &amp; 3D Visor Fit</span><code id="home-ipd-head-val">${opt.ipdMm}mm</code></div>
+          <div class="home-ipd-presets">
+            ${CARDBOARD_IPD_PRESETS.map((p, idx) => `
+              <button type="button" class="btn btn-sm ${Math.abs(opt.ipdMm - p.mm) < 1.5 ? 'active-toggle' : ''}" data-home-ipd="${idx}">${p.mm}mm</button>
+            `).join('')}
+          </div>
+          <div class="field-row">
+            <label class="field-label"><span>Pupil Distance (IPD)</span><code id="home-ipd-val">${opt.ipdMm}mm</code></label>
+            <input type="range" id="home-ipd-slider" min="54" max="76" step="0.5" value="${opt.ipdMm}" />
+          </div>
+          <div class="grid-2">
+            <div class="field-row">
+              <label class="field-label"><span>3D Visor Curve</span><code id="home-curve-val">${opt.visorCurve ?? 22}°</code></label>
+              <input type="range" id="home-curve-slider" min="0" max="34" step="1" value="${opt.visorCurve ?? 22}" />
+            </div>
+            <div class="field-row">
+              <label class="field-label"><span>FOV Fit</span><code id="home-fov-val">${Math.round((opt.fovInset ?? 0.84) * 100)}%</code></label>
+              <input type="range" id="home-fov-slider" min="0.68" max="1" step="0.02" value="${opt.fovInset ?? 0.84}" />
+            </div>
+          </div>
+          <div class="field-row-inline">
+            <select id="home-cam-select" class="select" style="flex:1">${camOptions}</select>
+            <button type="button" class="btn btn-sm" id="home-btn-rotate" title="Rotate Camera 90°">Rotate 90°</button>
+          </div>
+        </div>
+
+        <!-- 1-TAP MODULE TOGGLES -->
+        <div class="home-card">
+          <div class="section-label"><span>Active HUD Modules</span><span>Tap to toggle</span></div>
+          <div class="home-module-chips">
+            ${HOME_QUICK_MODULES.map((m) => {
+              const active = preset.widgets.some((w) => w.type === m.type && w.visible);
+              return `<button type="button" class="home-mod-chip ${active ? 'active' : ''}" data-home-mod="${m.type}">${active ? '✓ ' : '+ '}${m.label}</button>`;
+            }).join('')}
+          </div>
+        </div>
+      </div>
+    </div>
+  `;
+
+  // Bind Phone Home Screen interactions
+  document.getElementById('btn-home-launch-vr')?.addEventListener('click', enterCardboardVrMode);
+  document.getElementById('home-btn-studio')?.addEventListener('click', () => store.setMode('studio'));
+  document.getElementById('home-btn-paste')?.addEventListener('click', openShareModal);
+
+  phoneHomeBody.querySelectorAll('[data-home-preset]').forEach((btn) => {
+    btn.addEventListener('click', () => store.loadBuiltinPreset(btn.dataset.homePreset));
+  });
+  phoneHomeBody.querySelectorAll('[data-home-custom]').forEach((btn) => {
+    btn.addEventListener('click', () => store.applyCustomTheme(btn.dataset.homeCustom));
+  });
+  document.getElementById('home-toggle-custom-btn')?.addEventListener('click', () => {
+    homeCustomBuilderOpen = !homeCustomBuilderOpen;
+    renderPhoneHome();
+  });
+  document.getElementById('home-ct-save')?.addEventListener('click', () => {
+    const name = document.getElementById('home-ct-name')?.value || 'Custom Visor';
+    const accent = document.getElementById('home-ct-accent')?.value || preset.accent;
+    const secondary = document.getElementById('home-ct-sec')?.value || preset.secondary;
+    const frameStyle = document.getElementById('home-ct-frame')?.value || 'hologram';
+    store.saveCustomTheme({ name, accent, secondary, frameStyle });
+    homeCustomBuilderOpen = false;
+    renderPhoneHome();
+  });
+
+  phoneHomeBody.querySelectorAll('[data-home-ipd]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      applyCardboardIpdPreset(Number(btn.dataset.homeIpd));
+      renderPhoneHome();
+    });
+  });
+  document.getElementById('home-ipd-slider')?.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    store.updateOptics({ ipdMm: val });
+    const hVal = document.getElementById('home-ipd-val');
+    const hHead = document.getElementById('home-ipd-head-val');
+    const hBadge = document.getElementById('home-hero-ipd-badge');
+    if (hVal) hVal.textContent = `${val}mm`;
+    if (hHead) hHead.textContent = `${val}mm`;
+    if (hBadge) hBadge.textContent = `IPD ${val}mm`;
+  });
+  document.getElementById('home-curve-slider')?.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    store.updateOptics({ visorCurve: val });
+    const el = document.getElementById('home-curve-val');
+    const hb = document.getElementById('home-hero-curve-badge');
+    if (el) el.textContent = `${val}°`;
+    if (hb) hb.textContent = `${val}° 3D Curve`;
+  });
+  document.getElementById('home-fov-slider')?.addEventListener('input', (e) => {
+    const val = Number(e.target.value);
+    store.updateOptics({ fovInset: val });
+    const el = document.getElementById('home-fov-val');
+    if (el) el.textContent = `${Math.round(val * 100)}%`;
+  });
+  document.getElementById('home-cam-select')?.addEventListener('change', (e) => handleCameraChange(e.target.value));
+  document.getElementById('home-btn-rotate')?.addEventListener('click', handleRotateCamera);
+
+  phoneHomeBody.querySelectorAll('[data-home-mod]').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      store.toggleWidgetType(btn.dataset.homeMod);
+      renderPhoneHome();
+    });
+  });
+}
+
+// ============================================================================
+// DESKTOP STUDIO LEFT PANEL (Modules Catalog & Layers)
+// ============================================================================
 
 function renderLeftPanel() {
   if (leftTab === 'widgets') {
-    const categories = ['Intelligence', 'Media', 'Comms', 'Spatial', 'System', 'Custom'];
-    leftPanelBody.innerHTML = categories
+    const categories = ['Navigation', 'Spatial', 'Telemetry', 'Environment', 'Intelligence', 'Media', 'Comms', 'System', 'Custom'];
+    const q = moduleSearchQuery.trim().toLowerCase();
+
+    const groupsHtml = categories
       .map((cat) => {
-        const items = WIDGET_CATALOG.filter((w) => w.category === cat);
+        const items = WIDGET_CATALOG.filter((w) =>
+          w.category === cat && (!q || w.name.toLowerCase().includes(q) || w.description.toLowerCase().includes(q))
+        );
         if (!items.length) return '';
         return `
           <div>
@@ -177,7 +537,7 @@ function renderLeftPanel() {
             <div class="catalog-grid">
               ${items.map((w) => `
                 <button type="button" class="catalog-item" data-add-widget="${w.type}">
-                  <div class="catalog-icon">${ICONS[w.icon] || '+'}</div>
+                  <div class="catalog-icon">${SVG_ICONS[w.icon] || '+'}</div>
                   <div class="catalog-meta">
                     <strong>${w.name}</strong>
                     <span>${w.description}</span>
@@ -191,6 +551,22 @@ function renderLeftPanel() {
       })
       .join('');
 
+    leftPanelBody.innerHTML = `
+      <input type="search" class="search-box" id="module-search-input" placeholder="Search 17 HUD modules..." value="${esc(moduleSearchQuery)}" />
+      ${groupsHtml || '<div style="color:var(--studio-muted);font-size:12px;padding:8px">No matching modules.</div>'}
+    `;
+
+    const searchInput = document.getElementById('module-search-input');
+    searchInput?.addEventListener('input', (e) => {
+      moduleSearchQuery = e.target.value;
+      renderLeftPanel();
+      const refreshed = document.getElementById('module-search-input');
+      if (refreshed) {
+        refreshed.focus();
+        refreshed.setSelectionRange(moduleSearchQuery.length, moduleSearchQuery.length);
+      }
+    });
+
     leftPanelBody.querySelectorAll('[data-add-widget]').forEach((btn) => {
       btn.addEventListener('click', () => store.addWidget(btn.dataset.addWidget));
     });
@@ -198,18 +574,18 @@ function renderLeftPanel() {
     const widgets = store.state.preset.widgets;
     leftPanelBody.innerHTML = `
       <div class="section-label">
-        <span>Active HUD Objects</span>
+        <span>Active Visor Layers</span>
         <span>${widgets.length}</span>
       </div>
       <div style="display:flex;flex-direction:column;gap:5px">
         ${widgets.map((w) => `
           <div class="layer-item ${w.id === store.state.selectedWidgetId ? 'selected' : ''}" data-select-layer="${w.id}">
             <div style="min-width:0;flex:1">
-              <div class="layer-name">${w.title}</div>
-              <div class="layer-type">${w.type} · ${Math.round(w.x)}%, ${Math.round(w.y)}% · Z:${w.z}</div>
+              <div class="layer-name">${esc(w.title)}</div>
+              <div class="layer-type">${w.type} · Z:${w.z} · ${w.frameStyle || 'auto'}</div>
             </div>
             <div class="layer-actions">
-              <button type="button" class="mini-icon-btn" data-layer-vis="${w.id}" title="Toggle Visibility">${w.visible ? '👁' : '🚫'}</button>
+              <button type="button" class="mini-icon-btn" data-layer-vis="${w.id}" title="Toggle Visibility">${w.visible ? '●' : '○'}</button>
               <button type="button" class="mini-icon-btn" data-layer-lock="${w.id}" title="Lock">${w.locked ? '🔒' : '🔓'}</button>
               <button type="button" class="mini-icon-btn danger" data-layer-del="${w.id}" title="Remove">✕</button>
             </div>
@@ -242,34 +618,46 @@ function renderLeftPanel() {
   }
 }
 
+// ============================================================================
+// DESKTOP STUDIO RIGHT INSPECTOR (Module / Themes & Custom Builder / Optics & IPD)
+// ============================================================================
+
 function renderRightPanel() {
   const preset = store.state.preset;
   const sel = preset.widgets.find((w) => w.id === store.state.selectedWidgetId);
 
   if (rightTab === 'widget') {
     if (!sel) {
-      rightPanelBody.innerHTML = `<div class="inspector-card"><p style="color:var(--studio-muted)">Click any HUD widget on the canvas to customize its geometry, stereo depth, material style, and behavior.</p></div>`;
+      rightPanelBody.innerHTML = `<div class="inspector-card"><p style="color:var(--studio-muted)">Click any HUD module on the 3D visor stage to adjust its frame style, 3D curvature depth, opacity, and settings.</p></div>`;
       return;
     }
 
     rightPanelBody.innerHTML = `
       <div class="inspector-card">
-        <div class="section-label"><span>Selected Object</span><span>${sel.type.toUpperCase()}</span></div>
+        <div class="section-label"><span>Selected Module</span><code>${sel.type.toUpperCase()}</code></div>
         <div class="field-row">
-          <label class="field-label">Title</label>
-          <input class="input" id="insp-title" value="${sel.title.replace(/"/g, '&quot;')}" />
+          <label class="field-label">Label</label>
+          <input class="input" id="insp-title" value="${esc(sel.title)}" />
         </div>
         <div class="grid-2">
           <div class="field-row">
-            <label class="field-label">Material Style</label>
+            <label class="field-label">Frame Shape</label>
+            <select class="select" id="insp-frame">
+              ${Object.values(FRAME_STYLES).map((f) => `<option value="${f.id}" ${(sel.frameStyle || 'auto') === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-row">
+            <label class="field-label">Material Theme</label>
             <select class="select" id="insp-style">
               <option value="inherit" ${sel.style === 'inherit' ? 'selected' : ''}>Inherit Preset</option>
               <option value="ironman" ${sel.style === 'ironman' ? 'selected' : ''}>Iron Man</option>
-              <option value="halo" ${sel.style === 'halo' ? 'selected' : ''}>Halo Visor</option>
+              <option value="halo" ${sel.style === 'halo' ? 'selected' : ''}>Halo MJOLNIR</option>
               <option value="modern" ${sel.style === 'modern' ? 'selected' : ''}>Modern Minimal</option>
               <option value="liquidglass" ${sel.style === 'liquidglass' ? 'selected' : ''}>Liquid Glass</option>
             </select>
           </div>
+        </div>
+        <div class="grid-2" style="align-items:center">
           <div class="field-row">
             <label class="field-label">Accent Override</label>
             <div style="display:flex;gap:5px;align-items:center">
@@ -277,32 +665,48 @@ function renderRightPanel() {
               <button type="button" class="btn btn-sm" id="insp-accent-reset">Reset</button>
             </div>
           </div>
+          <label class="switch-row" style="margin-top:12px">
+            <span>Show Header</span>
+            <input type="checkbox" id="insp-header" ${sel.showHeader !== false ? 'checked' : ''} />
+          </label>
         </div>
       </div>
 
       <div class="inspector-card">
-        <div class="section-label"><span>Spatial Transform</span><span>3D STEREO</span></div>
+        <div class="section-label"><span>3D Visor Transform</span><code>STEREO</code></div>
         <div class="grid-4">
           <div class="field-row"><label class="field-label">X%</label><input class="input" type="number" id="insp-x" value="${Math.round(sel.x)}" min="0" max="92" /></div>
           <div class="field-row"><label class="field-label">Y%</label><input class="input" type="number" id="insp-y" value="${Math.round(sel.y)}" min="0" max="92" /></div>
           <div class="field-row"><label class="field-label">W%</label><input class="input" type="number" id="insp-w" value="${Math.round(sel.w)}" min="10" max="90" /></div>
-          <div class="field-row"><label class="field-label">H%</label><input class="input" type="number" id="insp-h" value="${Math.round(sel.h)}" min="8" max="90" /></div>
+          <div class="field-row"><label class="field-label">H%</label><input class="input" type="number" id="insp-h" value="${Math.round(sel.h)}" min="6" max="90" /></div>
         </div>
         <div class="field-row">
-          <label class="field-label"><span>Stereo Depth (Z Parallax)</span><code id="val-z">${sel.z}px</code></label>
-          <input type="range" id="insp-z" min="-10" max="20" step="1" value="${sel.z}" />
+          <label class="field-label"><span>3D Depth (Z Pop)</span><code id="val-z">${sel.z}px</code></label>
+          <input type="range" id="insp-z" min="-10" max="24" step="1" value="${sel.z}" />
         </div>
-        <div class="field-row">
-          <label class="field-label"><span>Opacity</span><code id="val-op">${Math.round(sel.opacity * 100)}%</code></label>
-          <input type="range" id="insp-op" min="0.2" max="1" step="0.02" value="${sel.opacity}" />
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label"><span>Yaw Tilt</span><code id="val-yaw">${sel.yaw || 0}°</code></label>
+            <input type="range" id="insp-yaw" min="-25" max="25" step="1" value="${sel.yaw || 0}" />
+          </div>
+          <div class="field-row">
+            <label class="field-label"><span>Pitch Tilt</span><code id="val-pitch">${sel.pitch || 0}°</code></label>
+            <input type="range" id="insp-pitch" min="-20" max="20" step="1" value="${sel.pitch || 0}" />
+          </div>
         </div>
-        <div class="field-row">
-          <label class="field-label"><span>Scale</span><code id="val-sc">${sel.scale}x</code></label>
-          <input type="range" id="insp-sc" min="0.6" max="1.4" step="0.05" value="${sel.scale}" />
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label"><span>Opacity</span><code id="val-op">${Math.round(sel.opacity * 100)}%</code></label>
+            <input type="range" id="insp-op" min="0.2" max="1" step="0.02" value="${sel.opacity}" />
+          </div>
+          <div class="field-row">
+            <label class="field-label"><span>Scale</span><code id="val-sc">${sel.scale}x</code></label>
+            <input type="range" id="insp-sc" min="0.6" max="1.4" step="0.05" value="${sel.scale}" />
+          </div>
         </div>
         <div class="grid-2">
           <button type="button" class="btn btn-sm" id="insp-dup">Duplicate</button>
-          <button type="button" class="btn btn-sm btn-danger" id="insp-del">Remove Object</button>
+          <button type="button" class="btn btn-sm btn-danger" id="insp-del">Remove</button>
         </div>
       </div>
 
@@ -311,66 +715,180 @@ function renderRightPanel() {
 
     bindWidgetInspectorEvents(sel);
   } else if (rightTab === 'theme') {
+    const customThemes = store.state.customThemes;
     rightPanelBody.innerHTML = `
       <div class="inspector-card">
-        <div class="section-label"><span>HUD Preset Identity</span></div>
+        <div class="section-label"><span>Custom Theme Studio</span><code>LIVE</code></div>
         <div class="field-row">
-          <label class="field-label">Preset Name</label>
-          <input class="input" id="meta-name" value="${preset.name.replace(/"/g, '&quot;')}" />
-        </div>
-        <div class="field-row">
-          <label class="field-label">Global Style Engine</label>
-          <select class="select" id="meta-theme">
-            ${Object.values(HUD_STYLES).map((s) => `<option value="${s.id}" ${preset.theme === s.id ? 'selected' : ''}>${s.name}</option>`).join('')}
-          </select>
+          <label class="field-label">Theme / Preset Name</label>
+          <input class="input" id="meta-name" value="${esc(preset.name)}" />
         </div>
         <div class="grid-2">
           <div class="field-row">
-            <label class="field-label">Primary Accent</label>
+            <label class="field-label">Base Visual Style</label>
+            <select class="select" id="meta-theme">
+              ${Object.values(HUD_STYLES).map((s) => `<option value="${s.id}" ${preset.theme === s.id ? 'selected' : ''}>${s.shortName}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-row">
+            <label class="field-label">Global Frame</label>
+            <select class="select" id="meta-frame">
+              ${Object.values(FRAME_STYLES).filter((f) => f.id !== 'auto').map((f) => `<option value="${f.id}" ${preset.frameStyle === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
+            </select>
+          </div>
+        </div>
+        <div class="grid-3">
+          <div class="field-row">
+            <label class="field-label">Primary</label>
             <input type="color" id="meta-accent" value="${preset.accent}" />
           </div>
           <div class="field-row">
-            <label class="field-label">Secondary Accent</label>
+            <label class="field-label">Secondary</label>
             <input type="color" id="meta-sec" value="${preset.secondary}" />
+          </div>
+          <div class="field-row">
+            <label class="field-label">Surface Tint</label>
+            <input type="color" id="meta-tint" value="${preset.surfaceTint || '#041d2e'}" />
           </div>
         </div>
         <div class="field-row">
-          <label class="field-label"><span>Master Opacity</span><code>${Math.round(preset.globalOpacity * 100)}%</code></label>
-          <input type="range" id="meta-opacity" min="0.3" max="1" step="0.02" value="${preset.globalOpacity}" />
+          <label class="field-label"><span>Panel Fill Opacity (0% = Pure Hologram)</span><code>${Math.round((preset.surfaceOpacity ?? 0.2) * 100)}%</code></label>
+          <input type="range" id="meta-surf-op" min="0" max="0.75" step="0.02" value="${preset.surfaceOpacity ?? 0.2}" />
         </div>
-      </div>
-
-      <div class="inspector-card">
-        <div class="section-label"><span>Quick Test Triggers</span></div>
-        <button type="button" class="btn btn-sm" id="test-notif-btn">+ Send Test Notification</button>
-        <button type="button" class="btn btn-sm" id="test-call-btn">📞 Simulate Incoming Call</button>
-        <div class="field-row">
-          <label class="field-label"><span>Simulate Battery Level</span><code>${store.state.battery.level}%</code></label>
-          <input type="range" id="sim-battery" min="5" max="100" value="${store.state.battery.level}" />
-        </div>
-      </div>
-
-      <div class="inspector-card">
-        <div class="section-label"><span>Share / Sync Preset Text</span></div>
-        <p style="font-size:11px;color:var(--studio-muted)">Copy your compact <code>AETHER1:...</code> text preset to share with friends or paste directly into the Mobile Web VR or Native Android Cardboard App.</p>
         <div class="grid-2">
-          <button type="button" class="btn btn-primary btn-sm" id="quick-copy-code">Copy Share Code</button>
-          <button type="button" class="btn btn-sm" id="open-share-modal-btn">Paste / Import</button>
+          <div class="field-row">
+            <label class="field-label"><span>Glow</span><code>${Math.round((preset.glowIntensity ?? 0.6) * 100)}%</code></label>
+            <input type="range" id="meta-glow" min="0" max="1.3" step="0.05" value="${preset.glowIntensity ?? 0.6}" />
+          </div>
+          <div class="field-row">
+            <label class="field-label"><span>Master Alpha</span><code>${Math.round(preset.globalOpacity * 100)}%</code></label>
+            <input type="range" id="meta-opacity" min="0.3" max="1" step="0.02" value="${preset.globalOpacity}" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label">Typography</label>
+            <select class="select" id="meta-font">
+              ${FONT_OPTIONS.map((f) => `<option value="${f.id}" ${(preset.fontId || 'orbitron') === f.id ? 'selected' : ''}>${f.name}</option>`).join('')}
+            </select>
+          </div>
+          <div class="field-row">
+            <label class="field-label">Visor Chrome</label>
+            <select class="select" id="meta-visor">
+              <option value="ironman" ${preset.visorOverlay === 'ironman' ? 'selected' : ''}>Iron Man Arcs</option>
+              <option value="halo" ${preset.visorOverlay === 'halo' ? 'selected' : ''}>Halo Hex Visor</option>
+              <option value="none" ${preset.visorOverlay === 'none' ? 'selected' : ''}>None (Open)</option>
+            </select>
+          </div>
+        </div>
+        <div class="field-row">
+          <label class="field-label">AI Persona Name</label>
+          <input class="input" id="meta-persona" value="${esc(preset.aiPersona || HUD_STYLES[preset.theme]?.aiPersona || 'AETHER')}" />
+        </div>
+        <button type="button" class="btn btn-primary btn-sm" id="btn-save-custom-theme">Save as Custom Theme</button>
+      </div>
+
+      <div class="inspector-card">
+        <div class="section-label"><span>Quick Custom Palettes</span></div>
+        <div class="palette-grid">
+          ${CUSTOM_THEME_PALETTES.map((p, i) => `
+            <button type="button" class="palette-chip" data-palette-idx="${i}">
+              <span class="swatch-dot" style="background:${p.accent}"></span>
+              <span>${p.name}</span>
+            </button>
+          `).join('')}
+        </div>
+        ${customThemes.length ? `
+          <div class="section-label" style="margin-top:4px"><span>Your Saved Themes</span><span>${customThemes.length}</span></div>
+          <div style="display:flex;flex-direction:column;gap:5px">
+            ${customThemes.map((ct) => `
+              <div class="saved-theme-row">
+                <span class="swatch-dot" style="background:${ct.accent}"></span>
+                <span style="flex:1;font-size:11.5px;font-weight:500">${esc(ct.name)}</span>
+                <button type="button" class="btn btn-sm" data-apply-ct="${esc(ct.id)}">Apply</button>
+                <button type="button" class="mini-icon-btn danger" data-del-ct="${esc(ct.id)}" title="Delete">✕</button>
+              </div>
+            `).join('')}
+          </div>
+        ` : ''}
+      </div>
+
+      <div class="inspector-card">
+        <div class="section-label"><span>Live Event Triggers</span></div>
+        <div class="grid-2">
+          <button type="button" class="btn btn-sm" id="test-notif-btn">+ Test Alert</button>
+          <button type="button" class="btn btn-sm" id="test-call-btn">Test Call</button>
+        </div>
+        <div class="field-row">
+          <label class="field-label"><span>Simulate Battery / Shield</span><code>${store.state.battery.level}%</code></label>
+          <input type="range" id="sim-battery" min="5" max="100" value="${store.state.battery.level}" />
         </div>
       </div>
     `;
 
     document.getElementById('meta-name')?.addEventListener('change', (e) => store.updatePresetMeta({ name: e.target.value }));
     document.getElementById('meta-theme')?.addEventListener('change', (e) => store.updatePresetMeta({ theme: e.target.value }));
+    document.getElementById('meta-frame')?.addEventListener('change', (e) => store.updatePresetMeta({ frameStyle: e.target.value, keepColors: true }));
     document.getElementById('meta-accent')?.addEventListener('input', (e) => store.updatePresetMeta({ accent: e.target.value, keepColors: true }));
     document.getElementById('meta-sec')?.addEventListener('input', (e) => store.updatePresetMeta({ secondary: e.target.value, keepColors: true }));
-    document.getElementById('meta-opacity')?.addEventListener('input', (e) => store.updatePresetMeta({ globalOpacity: Number(e.target.value) }));
+    document.getElementById('meta-tint')?.addEventListener('input', (e) => store.updatePresetMeta({ surfaceTint: e.target.value, keepColors: true }));
+    document.getElementById('meta-surf-op')?.addEventListener('input', (e) => {
+      store.updatePresetMeta({ surfaceOpacity: Number(e.target.value), keepColors: true });
+      renderRightPanel();
+    });
+    document.getElementById('meta-glow')?.addEventListener('input', (e) => {
+      store.updatePresetMeta({ glowIntensity: Number(e.target.value), keepColors: true });
+      renderRightPanel();
+    });
+    document.getElementById('meta-opacity')?.addEventListener('input', (e) => {
+      store.updatePresetMeta({ globalOpacity: Number(e.target.value), keepColors: true });
+      renderRightPanel();
+    });
+    document.getElementById('meta-font')?.addEventListener('change', (e) => store.updatePresetMeta({ fontId: e.target.value, keepColors: true }));
+    document.getElementById('meta-visor')?.addEventListener('change', (e) => store.updatePresetMeta({ visorOverlay: e.target.value, keepColors: true }));
+    document.getElementById('meta-persona')?.addEventListener('change', (e) => store.updatePresetMeta({ aiPersona: e.target.value, keepColors: true }));
+
+    document.getElementById('btn-save-custom-theme')?.addEventListener('click', () => {
+      store.saveCustomTheme({
+        name: document.getElementById('meta-name')?.value || 'Custom HUD Theme',
+        baseStyle: preset.theme,
+        accent: preset.accent,
+        secondary: preset.secondary,
+        surfaceTint: preset.surfaceTint,
+        surfaceOpacity: preset.surfaceOpacity,
+        frameStyle: preset.frameStyle,
+        fontId: preset.fontId,
+        glowIntensity: preset.glowIntensity,
+        visorOverlay: preset.visorOverlay,
+        aiPersona: preset.aiPersona
+      });
+      renderRightPanel();
+    });
+
+    rightPanelBody.querySelectorAll('[data-palette-idx]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.applyPaletteTemplate(CUSTOM_THEME_PALETTES[Number(btn.dataset.paletteIdx)]);
+        renderRightPanel();
+      });
+    });
+    rightPanelBody.querySelectorAll('[data-apply-ct]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.applyCustomTheme(btn.dataset.applyCt);
+        renderRightPanel();
+      });
+    });
+    rightPanelBody.querySelectorAll('[data-del-ct]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        store.deleteCustomTheme(btn.dataset.delCt);
+        renderRightPanel();
+      });
+    });
 
     document.getElementById('test-notif-btn')?.addEventListener('click', () => {
       const samples = [
-        { app: 'DISCORD', title: 'HUD Builders', body: 'Just pasted your Iron Man preset — works great in Cardboard!' },
-        { app: 'MAPS', title: 'Navigation', body: 'Turn right in 120m onto Harbor View Rd' },
-        { app: 'SYSTEM', title: 'Thermal Check', body: 'GPU passthrough shader steady at 60 FPS' }
+        { app: 'NAV', title: 'Waypoint Alert', body: 'Approaching ALPHA BASE in 180m' },
+        { app: 'COMMS', title: 'Squad Sync', body: 'Custom ODST theme code synced to Cardboard' },
+        { app: 'SYSTEM', title: 'Optics Lock', body: 'IPD stereo alignment verified at 60 FPS' }
       ];
       store.pushNotification(samples[Math.floor(Math.random() * samples.length)]);
     });
@@ -383,53 +901,74 @@ function renderRightPanel() {
       store.emit(['battery']);
       renderRightPanel();
     });
-    document.getElementById('quick-copy-code')?.addEventListener('click', copyShareCodeToClipboard);
-    document.getElementById('open-share-modal-btn')?.addEventListener('click', openShareModal);
   } else {
     const opt = preset.optics;
     const lat = store.state.telemetry.passthroughLatencyMs;
-    const ipdMm = Math.round(64 + (opt.ipdOffset || 0) * 0.35);
+    const ipdMm = opt.ipdMm ?? 64;
+    const pupilSpread = 16 + ((ipdMm - 54) / 22) * 20; // visual % from center (16%..36%)
+
     rightPanelBody.innerHTML = `
       <div class="inspector-card">
-        <div class="section-label"><span>Google Cardboard Pupil Distance (IPD)</span><code>${ipdMm}mm</code></div>
+        <div class="section-label"><span>IPD · HUD + Cam Sync</span><code id="opt-ipd-head">${ipdMm}mm</code></div>
+        <div class="ipd-visual-bar">
+          <div class="ipd-nose-line"></div>
+          <div class="ipd-pupil-ring" id="ipd-ring-l" style="left:${(50 - pupilSpread).toFixed(1)}%"></div>
+          <div class="ipd-pupil-ring" id="ipd-ring-r" style="left:${(50 + pupilSpread).toFixed(1)}%"></div>
+          <span class="ipd-visual-readout" id="ipd-vis-readout">${ipdMm}mm (${opt.ipdOffset > 0 ? '+' : ''}${opt.ipdOffset}px)</span>
+        </div>
         <div class="grid-2">
-          <button type="button" class="btn btn-sm" data-cb-preset="0">CB v1 (60mm)</button>
-          <button type="button" class="btn btn-sm" data-cb-preset="1">CB v2 (64mm)</button>
-          <button type="button" class="btn btn-sm" data-cb-preset="2">Wide (68mm)</button>
-          <button type="button" class="btn btn-sm" data-cb-preset="3">XL Headset (72mm)</button>
+          ${CARDBOARD_IPD_PRESETS.map((p, i) => `
+            <button type="button" class="btn btn-sm ${Math.abs(ipdMm - p.mm) < 1.2 ? 'active-toggle' : ''}" data-cb-preset="${i}">${p.name}</button>
+          `).join('')}
         </div>
         <div class="field-row">
-          <label class="field-label"><span>Fine IPD Shift</span><code>${opt.ipdOffset}px (${ipdMm}mm)</code></label>
-          <input type="range" id="opt-ipd" min="-40" max="40" step="1" value="${opt.ipdOffset}" />
+          <label class="field-label"><span>Exact IPD (mm)</span><code id="val-ipd-mm">${ipdMm}mm</code></label>
+          <input type="range" id="opt-ipd-mm" min="54" max="76" step="0.5" value="${ipdMm}" />
         </div>
       </div>
 
       <div class="inspector-card">
-        <div class="section-label"><span>Cardboard Optics & Distortion</span></div>
+        <div class="section-label"><span>3D Curvature &amp; Field of View</span><code>3D VISOR</code></div>
         <div class="field-row">
-          <label class="field-label"><span>Barrel Distortion (k1)</span><code>${opt.k1}</code></label>
-          <input type="range" id="opt-k1" min="0" max="0.55" step="0.01" value="${opt.k1}" />
+          <label class="field-label"><span>3D Visor Wrap Curvature</span><code id="val-curve">${opt.visorCurve ?? 22}°</code></label>
+          <input type="range" id="opt-curve" min="0" max="34" step="1" value="${opt.visorCurve ?? 22}" />
         </div>
         <div class="field-row">
-          <label class="field-label"><span>Secondary Warp (k2)</span><code>${opt.k2}</code></label>
-          <input type="range" id="opt-k2" min="0" max="0.30" step="0.01" value="${opt.k2}" />
+          <label class="field-label"><span>FOV Sweet-Spot Inset</span><code id="val-fov-inset">${Math.round((opt.fovInset ?? 0.84) * 100)}%</code></label>
+          <input type="range" id="opt-fov-inset" min="0.68" max="1.0" step="0.01" value="${opt.fovInset ?? 0.84}" />
         </div>
         <div class="field-row">
-          <label class="field-label"><span>Camera FOV Zoom</span><code>${opt.fovZoom}x</code></label>
-          <input type="range" id="opt-zoom" min="0.75" max="1.45" step="0.02" value="${opt.fovZoom}" />
+          <label class="field-label"><span>Stereo 3D Depth Multiplier</span><code id="val-depth">${opt.stereoDepth}x</code></label>
+          <input type="range" id="opt-depth" min="0" max="2.4" step="0.1" value="${opt.stereoDepth}" />
         </div>
         <div class="field-row">
-          <label class="field-label"><span>HUD Lens Safe Scale</span><code>${Math.round(opt.hudScale * 100)}%</code></label>
-          <input type="range" id="opt-hudscale" min="0.65" max="1.10" step="0.01" value="${opt.hudScale}" />
-        </div>
-        <div class="field-row">
-          <label class="field-label"><span>Stereo Depth Multiplier</span><code>${opt.stereoDepth}x</code></label>
-          <input type="range" id="opt-depth" min="0" max="2" step="0.1" value="${opt.stereoDepth}" />
+          <label class="field-label"><span>Head-Motion 3D Inertia</span><code id="val-parallax">${Math.round((opt.gyroParallax ?? 0.65) * 100)}%</code></label>
+          <input type="range" id="opt-parallax" min="0" max="1.2" step="0.05" value="${opt.gyroParallax ?? 0.65}" />
         </div>
       </div>
 
       <div class="inspector-card">
-        <div class="section-label"><span>Camera & Minimal Latency</span></div>
+        <div class="section-label"><span>Cardboard Lens &amp; Camera</span></div>
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label"><span>Barrel k1</span><code id="val-k1">${opt.k1}</code></label>
+            <input type="range" id="opt-k1" min="0" max="0.5" step="0.01" value="${opt.k1}" />
+          </div>
+          <div class="field-row">
+            <label class="field-label"><span>Warp k2</span><code id="val-k2">${opt.k2}</code></label>
+            <input type="range" id="opt-k2" min="0" max="0.28" step="0.01" value="${opt.k2}" />
+          </div>
+        </div>
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label"><span>Cam Zoom</span><code id="val-zoom">${opt.fovZoom}x</code></label>
+            <input type="range" id="opt-zoom" min="0.75" max="1.45" step="0.02" value="${opt.fovZoom}" />
+          </div>
+          <div class="field-row">
+            <label class="field-label"><span>HUD Scale</span><code id="val-hudscale">${Math.round(opt.hudScale * 100)}%</code></label>
+            <input type="range" id="opt-hudscale" min="0.68" max="1.10" step="0.01" value="${opt.hudScale}" />
+          </div>
+        </div>
         <div class="grid-2">
           <div class="field-row">
             <label class="field-label">Resolution</label>
@@ -449,12 +988,11 @@ function renderRightPanel() {
         </div>
         <div class="latency-box">
           <div class="field-row-inline">
-            <strong>Measured Pipeline</strong>
+            <strong>Passthrough Pipeline</strong>
             <span style="color:${lat <= 50 ? '#34d399' : '#f59e0b'};font-family:var(--font-mono)">~${lat}ms (${store.state.telemetry.fps} FPS)</span>
           </div>
           <div class="latency-meter"><div class="latency-meter-fill" style="width:${Math.min(100, lat)}%"></div></div>
-          <div><strong>Web Engine:</strong> WebGL2 <code>desynchronized</code> + RVFC (~45–75ms on mobile browsers).</div>
-          <div><strong>Sub-50ms Native App:</strong> Camera2 EIS/Distortion OFF + 120/60fps lock + event-driven <code>WHEN_DIRTY</code> GLES2 OES (~20–40ms).</div>
+          <div>IPD shifts camera warp, 3D HUD perspective centers &amp; vision target boxes together.</div>
         </div>
       </div>
     `;
@@ -466,10 +1004,33 @@ function renderRightPanel() {
       });
     });
 
+    const syncOptLabels = () => {
+      const o = store.state.preset.optics;
+      const curMm = o.ipdMm ?? 64;
+      const sp = 16 + ((curMm - 54) / 22) * 20;
+      const rl = document.getElementById('ipd-ring-l');
+      const rr = document.getElementById('ipd-ring-r');
+      const vr = document.getElementById('ipd-vis-readout');
+      if (rl) rl.style.left = `${(50 - sp).toFixed(1)}%`;
+      if (rr) rr.style.left = `${(50 + sp).toFixed(1)}%`;
+      if (vr) vr.textContent = `${curMm}mm (${o.ipdOffset > 0 ? '+' : ''}${o.ipdOffset}px)`;
+      const setTxt = (id, txt) => { const el = document.getElementById(id); if (el) el.textContent = txt; };
+      setTxt('opt-ipd-head', `${curMm}mm`);
+      setTxt('val-ipd-mm', `${curMm}mm`);
+      setTxt('val-curve', `${o.visorCurve ?? 22}°`);
+      setTxt('val-fov-inset', `${Math.round((o.fovInset ?? 0.84) * 100)}%`);
+      setTxt('val-depth', `${o.stereoDepth}x`);
+      setTxt('val-parallax', `${Math.round((o.gyroParallax ?? 0.65) * 100)}%`);
+      setTxt('val-k1', String(o.k1));
+      setTxt('val-k2', String(o.k2));
+      setTxt('val-zoom', `${o.fovZoom}x`);
+      setTxt('val-hudscale', `${Math.round(o.hudScale * 100)}%`);
+    };
+
     const bindOpt = (id, key, isNum = true, restartCam = false) => {
       document.getElementById(id)?.addEventListener('input', (e) => {
         store.updateOptics({ [key]: isNum ? Number(e.target.value) : e.target.value });
-        renderRightPanel();
+        syncOptLabels();
         if (restartCam) {
           if (window.AetherNative?.setUltraFastMode) {
             window.AetherNative.setUltraFastMode(store.state.preset.optics.resolution === '480p');
@@ -479,12 +1040,15 @@ function renderRightPanel() {
         }
       });
     };
+    bindOpt('opt-ipd-mm', 'ipdMm');
+    bindOpt('opt-curve', 'visorCurve');
+    bindOpt('opt-fov-inset', 'fovInset');
+    bindOpt('opt-depth', 'stereoDepth');
+    bindOpt('opt-parallax', 'gyroParallax');
     bindOpt('opt-k1', 'k1');
     bindOpt('opt-k2', 'k2');
-    bindOpt('opt-ipd', 'ipdOffset');
     bindOpt('opt-zoom', 'fovZoom');
     bindOpt('opt-hudscale', 'hudScale');
-    bindOpt('opt-depth', 'stereoDepth');
     bindOpt('opt-res', 'resolution', false, true);
     bindOpt('opt-fps', 'targetFps', true, true);
   }
@@ -495,32 +1059,60 @@ function renderWidgetSpecificInspector(sel) {
     const cfg = sel.config || {};
     return `
       <div class="inspector-card">
-        <div class="section-label"><span>Built-in AI Settings</span></div>
+        <div class="section-label"><span>AI Assistant Settings</span></div>
         <div class="field-row">
-          <label class="field-label">AI Visual Style</label>
+          <label class="field-label">AI Visual Core</label>
           <select class="select" id="ai-style-sel">
-            <option value="inherit" ${cfg.aiStyle === 'inherit' ? 'selected' : ''}>Match Widget Theme</option>
+            <option value="inherit" ${cfg.aiStyle === 'inherit' ? 'selected' : ''}>Match Active Theme</option>
             <option value="ironman" ${cfg.aiStyle === 'ironman' ? 'selected' : ''}>Iron Man Arc Core</option>
-            <option value="liquidglass" ${cfg.aiStyle === 'liquidglass' ? 'selected' : ''}>Liquid Glass Spatial Orb</option>
-            <option value="halo" ${cfg.aiStyle === 'halo' ? 'selected' : ''}>Halo UNSC Construct</option>
+            <option value="halo" ${cfg.aiStyle === 'halo' ? 'selected' : ''}>Halo UNSC Hex Construct</option>
+            <option value="liquidglass" ${cfg.aiStyle === 'liquidglass' ? 'selected' : ''}>Liquid Glass Orb</option>
             <option value="modern" ${cfg.aiStyle === 'modern' ? 'selected' : ''}>Modern Pulse</option>
           </select>
         </div>
         <div class="field-row">
-          <label class="field-label">Intelligence Provider</label>
+          <label class="field-label">Provider</label>
           <select class="select" id="ai-prov-sel">
-            <option value="local" ${cfg.provider === 'local' ? 'selected' : ''}>Built-in Local HUD Agent (Zero API Key)</option>
+            <option value="local" ${cfg.provider === 'local' ? 'selected' : ''}>Built-in Local HUD Agent</option>
             <option value="openai" ${cfg.provider === 'openai' ? 'selected' : ''}>OpenAI-Compatible API</option>
             <option value="ollama" ${cfg.provider === 'ollama' ? 'selected' : ''}>Local Ollama Endpoint</option>
           </select>
         </div>
         <div class="field-row">
-          <label class="field-label">Optional API Key (stored locally only)</label>
-          <input class="input" type="password" id="ai-apikey" placeholder="sk-... (optional)" value="${store.state.ai.apiKey.replace(/"/g, '&quot;')}" />
+          <label class="field-label">API Key (stored locally)</label>
+          <input class="input" type="password" id="ai-apikey" placeholder="sk-... (optional)" value="${esc(store.state.ai.apiKey)}" />
         </div>
         <label class="switch-row">
-          <span>Speak Replies Aloud (TTS)</span>
+          <span>Speak Replies (TTS)</span>
           <input type="checkbox" id="ai-autospeak" ${cfg.autoSpeak ? 'checked' : ''} />
+        </label>
+      </div>
+    `;
+  }
+  if (sel.type === 'battery') {
+    const v = sel.config?.styleVariant || 'auto';
+    return `
+      <div class="inspector-card">
+        <div class="section-label"><span>Battery / Shield Display</span></div>
+        <div class="field-row">
+          <label class="field-label">Visual Mode</label>
+          <select class="select" id="bat-var-sel">
+            <option value="auto" ${v === 'auto' ? 'selected' : ''}>Auto (Match Theme)</option>
+            <option value="arc" ${v === 'arc' ? 'selected' : ''}>Iron Man Arc Reactor Ring</option>
+            <option value="shield" ${v === 'shield' ? 'selected' : ''}>Halo MJOLNIR Shield Arc</option>
+            <option value="pill" ${v === 'pill' ? 'selected' : ''}>Minimal Bar</option>
+          </select>
+        </div>
+      </div>
+    `;
+  }
+  if (sel.type === 'map') {
+    return `
+      <div class="inspector-card">
+        <div class="section-label"><span>Tactical Map Options</span></div>
+        <label class="switch-row">
+          <span>Show Waypoint Route</span>
+          <input type="checkbox" id="map-route-chk" ${sel.config?.showRoute !== false ? 'checked' : ''} />
         </label>
       </div>
     `;
@@ -530,8 +1122,8 @@ function renderWidgetSpecificInspector(sel) {
       <div class="inspector-card">
         <div class="section-label"><span>YouTube Stream</span></div>
         <div class="field-row">
-          <label class="field-label">YouTube URL or Video ID</label>
-          <input class="input" id="yt-cfg-id" value="${(sel.config?.videoId || '').replace(/"/g, '&quot;')}" placeholder="https://youtu.be/... or ID" />
+          <label class="field-label">URL or Video ID</label>
+          <input class="input" id="yt-cfg-id" value="${esc(sel.config?.videoId || '')}" placeholder="https://youtu.be/... or ID" />
         </div>
       </div>
     `;
@@ -539,14 +1131,14 @@ function renderWidgetSpecificInspector(sel) {
   if (sel.type === 'note') {
     return `
       <div class="inspector-card">
-        <div class="section-label"><span>Custom HUD Card Text</span></div>
+        <div class="section-label"><span>Custom HUD Tag</span></div>
         <div class="field-row">
           <label class="field-label">Heading</label>
-          <input class="input" id="note-head" value="${(sel.config?.heading || '').replace(/"/g, '&quot;')}" />
+          <input class="input" id="note-head" value="${esc(sel.config?.heading || '')}" />
         </div>
         <div class="field-row">
           <label class="field-label">Body</label>
-          <textarea class="textarea" id="note-body" style="min-height:58px">${sel.config?.body || ''}</textarea>
+          <textarea class="textarea" id="note-body" style="min-height:56px">${esc(sel.config?.body || '')}</textarea>
         </div>
       </div>
     `;
@@ -556,9 +1148,11 @@ function renderWidgetSpecificInspector(sel) {
 
 function bindWidgetInspectorEvents(sel) {
   document.getElementById('insp-title')?.addEventListener('input', (e) => store.updateWidget(sel.id, { title: e.target.value }));
+  document.getElementById('insp-frame')?.addEventListener('change', (e) => store.updateWidget(sel.id, { frameStyle: e.target.value }, true));
   document.getElementById('insp-style')?.addEventListener('change', (e) => store.updateWidget(sel.id, { style: e.target.value }, true));
   document.getElementById('insp-accent')?.addEventListener('input', (e) => store.updateWidget(sel.id, { accentColor: e.target.value }));
   document.getElementById('insp-accent-reset')?.addEventListener('click', () => { store.updateWidget(sel.id, { accentColor: '' }, true); renderRightPanel(); });
+  document.getElementById('insp-header')?.addEventListener('change', (e) => store.updateWidget(sel.id, { showHeader: e.target.checked }, true));
 
   for (const prop of ['x', 'y', 'w', 'h']) {
     document.getElementById(`insp-${prop}`)?.addEventListener('change', (e) => {
@@ -568,6 +1162,14 @@ function bindWidgetInspectorEvents(sel) {
   document.getElementById('insp-z')?.addEventListener('input', (e) => {
     document.getElementById('val-z').textContent = `${e.target.value}px`;
     store.updateWidget(sel.id, { z: Number(e.target.value) });
+  });
+  document.getElementById('insp-yaw')?.addEventListener('input', (e) => {
+    document.getElementById('val-yaw').textContent = `${e.target.value}°`;
+    store.updateWidget(sel.id, { yaw: Number(e.target.value) });
+  });
+  document.getElementById('insp-pitch')?.addEventListener('input', (e) => {
+    document.getElementById('val-pitch').textContent = `${e.target.value}°`;
+    store.updateWidget(sel.id, { pitch: Number(e.target.value) });
   });
   document.getElementById('insp-op')?.addEventListener('input', (e) => {
     document.getElementById('val-op').textContent = `${Math.round(Number(e.target.value) * 100)}%`;
@@ -580,11 +1182,13 @@ function bindWidgetInspectorEvents(sel) {
   document.getElementById('insp-dup')?.addEventListener('click', () => store.duplicateWidget(sel.id));
   document.getElementById('insp-del')?.addEventListener('click', () => store.removeWidget(sel.id));
 
-  // Type-specific bindings
+  // Type-specific
   document.getElementById('ai-style-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { aiStyle: e.target.value } }, true));
   document.getElementById('ai-prov-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { provider: e.target.value } }, true));
   document.getElementById('ai-apikey')?.addEventListener('change', (e) => store.setApiKey(e.target.value));
   document.getElementById('ai-autospeak')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { autoSpeak: e.target.checked } }));
+  document.getElementById('bat-var-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { styleVariant: e.target.value } }, true));
+  document.getElementById('map-route-chk')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { showRoute: e.target.checked } }));
   document.getElementById('yt-cfg-id')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { videoId: e.target.value } }, true));
   document.getElementById('note-head')?.addEventListener('input', (e) => store.updateWidget(sel.id, { config: { heading: e.target.value } }));
   document.getElementById('note-body')?.addEventListener('input', (e) => store.updateWidget(sel.id, { config: { body: e.target.value } }));
@@ -598,18 +1202,17 @@ function updateCameraDropdowns() {
   let optionsHtml = '';
   if (isNative) {
     optionsHtml = devs.length
-      ? devs.map((d) => `<option value="${d.deviceId}" ${d.deviceId === selId ? 'selected' : ''}>${d.label}</option>`).join('')
+      ? devs.map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === selId ? 'selected' : ''}>${esc(d.label)}</option>`).join('')
       : `<option value="0" selected>Rear Primary Camera</option>`;
   } else {
     optionsHtml = [
       `<option value="__sim__" ${!store.state.camera.active ? 'selected' : ''}>Synthetic AR Room</option>`,
       `<option value="__rear__" ${store.state.camera.active && !selId && store.state.camera.facingMode !== 'user' ? 'selected' : ''}>Rear Camera (Auto)</option>`,
       `<option value="__front__" ${store.state.camera.active && !selId && store.state.camera.facingMode === 'user' ? 'selected' : ''}>Front Camera (Auto)</option>`,
-      ...devs.map((d) => `<option value="${d.deviceId}" ${d.deviceId === selId && store.state.camera.active ? 'selected' : ''}>${d.label}</option>`)
+      ...devs.map((d) => `<option value="${esc(d.deviceId)}" ${d.deviceId === selId && store.state.camera.active ? 'selected' : ''}>${esc(d.label)}</option>`)
     ].join('');
   }
   if (cameraSelectEl) cameraSelectEl.innerHTML = optionsHtml;
-  if (vrCameraSelectEl) vrCameraSelectEl.innerHTML = optionsHtml;
 }
 
 // ============================================================================
@@ -622,7 +1225,7 @@ function openShareModal() {
   shareImportText.value = '';
   shareErrorEl.textContent = '';
   document.getElementById('share-code-stats').textContent =
-    `${code.length} chars · ${store.state.preset.widgets.length} widgets · CRC-16 verified`;
+    `${code.length} chars · ${store.state.preset.widgets.length} modules · CRC-16 verified`;
   shareModal.classList.add('open');
 }
 
@@ -634,7 +1237,7 @@ async function copyShareCodeToClipboard() {
   const code = store.exportPresetText();
   try {
     await navigator.clipboard.writeText(code);
-    store.showToast(`Copied AETHER1 preset code (${code.length} chars)!`);
+    store.showToast(`Copied AETHER1 code (${code.length} chars)`);
   } catch (_) {
     openShareModal();
     shareExportText.select();
@@ -647,20 +1250,32 @@ async function copyShareLinkToClipboard() {
   const url = `${window.location.origin}${window.location.pathname}#hud=${encodeURIComponent(code)}`;
   try {
     await navigator.clipboard.writeText(url);
-    store.showToast('Copied direct shareable URL!');
+    store.showToast('Copied direct shareable URL');
   } catch (_) {
     store.showToast('Could not access clipboard', 'error');
   }
 }
 
 // ============================================================================
-// CARDBOARD VR MODE LAUNCHER (FULLSCREEN + LANDSCAPE + WAKE LOCK)
+// CARDBOARD VR MODE LAUNCHER & AUTO-DIMMING PILL
 // ============================================================================
 
 let wakeLockSentinel = null;
 
+function nudgeVrControls() {
+  if (!vrFloatingEl) return;
+  vrFloatingEl.classList.remove('idle-dim');
+  clearTimeout(vrIdleTimer);
+  if (store.state.mode === 'vr') {
+    vrIdleTimer = setTimeout(() => {
+      vrFloatingEl.classList.add('idle-dim');
+    }, 3600);
+  }
+}
+
 async function enterCardboardVrMode() {
   store.setMode('vr');
+  nudgeVrControls();
   try {
     if (document.documentElement.requestFullscreen && !document.fullscreenElement) {
       await document.documentElement.requestFullscreen();
@@ -676,13 +1291,14 @@ async function enterCardboardVrMode() {
       wakeLockSentinel = await navigator.wakeLock.request('screen');
     }
   } catch (_) {}
-  if (!store.state.camera.active && store.state.isMobileDevice) {
-    passthrough.startCamera();
+  if (!store.state.camera.active && store.state.isMobileDevice && !store.state.isNativeAndroid) {
+    passthrough.startCamera('__rear__');
   }
 }
 
-async function exitCardboardVrMode() {
-  store.setMode('studio');
+async function exitToHomeOrStudio() {
+  clearTimeout(vrIdleTimer);
+  store.setMode('home');
   try {
     if (document.fullscreenElement) await document.exitFullscreen();
   } catch (_) {}
@@ -694,8 +1310,22 @@ async function exitCardboardVrMode() {
   } catch (_) {}
 }
 
+function handleCameraChange(val) {
+  if (val === '__sim__') passthrough.stopCamera();
+  else passthrough.startCamera(val);
+}
+
+function handleRotateCamera() {
+  if (window.AetherNative?.rotateCamera90) {
+    const deg = window.AetherNative.rotateCamera90();
+    store.showToast(`Camera Rotation: +${deg}°`);
+  } else {
+    passthrough.switchNextCamera();
+  }
+}
+
 // ============================================================================
-// WIRE EVENTS & STORE SUBSCRIPTIONS
+// SHELL SYNC & EVENT BINDINGS
 // ============================================================================
 
 function syncShellState(changedKeys) {
@@ -704,34 +1334,36 @@ function syncShellState(changedKeys) {
   document.documentElement.classList.toggle('native-android', isNative);
   appRoot.classList.toggle('native-android', isNative);
   appRoot.classList.toggle('mode-vr', s.mode === 'vr');
+  appRoot.classList.toggle('mode-home', s.mode === 'home');
+
   const isCardboard = s.mode === 'vr' || s.studioPreview === 'cardboard';
   viewportStage.classList.toggle('cardboard-active', isCardboard);
   viewportStage.classList.toggle('hud-hidden-by-gesture', s.hudHiddenByGesture);
   if (gridGuidesEl) gridGuidesEl.style.display = s.showGridGuides && s.mode === 'studio' ? 'block' : 'none';
+  if (fovGuidesEl) fovGuidesEl.style.display = s.showFovGuides && s.mode === 'studio' ? 'flex' : 'none';
 
-  // Show tappable camera start banner in Web VR mode if camera is not yet streaming
   const camPrompt = document.getElementById('vr-cam-prompt');
   if (camPrompt) {
     camPrompt.classList.toggle('visible', s.mode === 'vr' && !isNative && !s.camera.active);
   }
 
-  // Active preset pill highlight
   document.querySelectorAll('[data-load-preset]').forEach((btn) => {
-    btn.classList.toggle('active', btn.dataset.loadPreset === s.preset.theme);
+    btn.classList.toggle('active', btn.dataset.loadPreset === s.preset.theme && !s.preset.customThemeId);
   });
 
-  // Preview mode toggle buttons
-  document.getElementById('btn-preview-single')?.classList.toggle('active-toggle', s.studioPreview === 'single');
-  document.getElementById('btn-preview-cardboard')?.classList.toggle('active-toggle', s.studioPreview === 'cardboard');
+  document.getElementById('btn-preview-single')?.classList.toggle('active', s.studioPreview === 'single');
+  document.getElementById('btn-preview-cardboard')?.classList.toggle('active', s.studioPreview === 'cardboard');
+  document.getElementById('btn-toggle-tilt')?.classList.toggle('active-toggle', s.tiltPreview);
+  document.getElementById('btn-toggle-fov')?.classList.toggle('active-toggle', s.showFovGuides);
   document.getElementById('btn-toggle-grid')?.classList.toggle('active-toggle', s.showGridGuides);
 
-  // Latency chip
   if (latencyChipEl) {
     const ms = s.telemetry.passthroughLatencyMs;
-    latencyChipEl.innerHTML = `<span class="status-dot ${ms > 50 ? 'warn' : ''}"></span> ${ms}ms · ${s.telemetry.fps} FPS · ${s.camera.active ? 'LIVE CAM' : 'SIM SCENE'}`;
+    latencyChipEl.innerHTML = `<span class="status-dot ${ms > 50 ? 'warn' : ''}"></span> ${ms}ms · ${s.telemetry.fps} FPS`;
   }
 
-  // Toast
+  updateIpdReadouts();
+
   if (changedKeys.includes('toast')) {
     if (s.toast) {
       toastEl.textContent = s.toast.message;
@@ -745,22 +1377,27 @@ function syncShellState(changedKeys) {
     updateCameraDropdowns();
   }
 
-  if (changedKeys.includes('*') || changedKeys.includes('preset') || changedKeys.includes('selection')) {
-    renderLeftPanel();
-    renderRightPanel();
+  if (s.mode === 'home') {
+    if (changedKeys.includes('*') || changedKeys.includes('mode') || changedKeys.includes('preset') || changedKeys.includes('camera') || changedKeys.includes('themes')) {
+      renderPhoneHome();
+    }
+  } else {
+    if (changedKeys.includes('*') || changedKeys.includes('mode') || changedKeys.includes('preset') || changedKeys.includes('selection') || changedKeys.includes('themes')) {
+      renderLeftPanel();
+      renderRightPanel();
+    }
+    widgetRenderer.render(changedKeys);
   }
-
-  widgetRenderer.render(changedKeys);
 }
 
 store.subscribe((_, changedKeys) => syncShellState(changedKeys));
 
-// Topbar preset pills
+// Topbar theme pills
 document.querySelectorAll('[data-load-preset]').forEach((btn) => {
   btn.addEventListener('click', () => store.loadBuiltinPreset(btn.dataset.loadPreset));
 });
 
-// Left & Right panel tabs
+// Panel tabs
 document.querySelectorAll('[data-left-tab]').forEach((btn) => {
   btn.addEventListener('click', () => {
     leftTab = btn.dataset.leftTab;
@@ -777,91 +1414,69 @@ document.querySelectorAll('[data-right-tab]').forEach((btn) => {
   });
 });
 
-const CARDBOARD_IPD_PRESETS = [
-  { name: 'CB v1 (60mm)', mm: 60, ipdOffset: -12, k1: 0.34, k2: 0.14 },
-  { name: 'CB v2 (64mm)', mm: 64, ipdOffset: 0, k1: 0.22, k2: 0.08 },
-  { name: 'Wide (68mm)', mm: 68, ipdOffset: 12, k1: 0.22, k2: 0.08 },
-  { name: 'XL Headset (72mm)', mm: 72, ipdOffset: 24, k1: 0.18, k2: 0.06 }
-];
-let currentIpdPresetIdx = 1;
-
-function applyCardboardIpdPreset(idx) {
-  currentIpdPresetIdx = ((idx % CARDBOARD_IPD_PRESETS.length) + CARDBOARD_IPD_PRESETS.length) % CARDBOARD_IPD_PRESETS.length;
-  const p = CARDBOARD_IPD_PRESETS[currentIpdPresetIdx];
-  store.updateOptics({ ipdOffset: p.ipdOffset, k1: p.k1, k2: p.k2 });
-  store.showToast(`Pupil Distance: ${p.name}`);
-}
-
-function updateVrIpdLabel() {
-  const btn = document.getElementById('btn-vr-ipd');
-  if (!btn) return;
-  const off = store.state.preset.optics.ipdOffset || 0;
-  const mm = Math.round(64 + off * 0.35);
-  btn.textContent = `IPD ${mm}mm`;
-}
-
-// Topbar & Toolbar actions
+// Topbar & Stage actions
 document.getElementById('btn-undo')?.addEventListener('click', () => store.undo());
 document.getElementById('btn-redo')?.addEventListener('click', () => store.redo());
+document.getElementById('btn-open-home')?.addEventListener('click', () => store.setMode('home'));
 document.getElementById('btn-share')?.addEventListener('click', openShareModal);
 document.getElementById('btn-launch-vr')?.addEventListener('click', enterCardboardVrMode);
-document.getElementById('btn-exit-vr')?.addEventListener('click', exitCardboardVrMode);
-document.getElementById('btn-vr-share')?.addEventListener('click', openShareModal);
-document.getElementById('btn-vr-rotate')?.addEventListener('click', () => {
-  if (window.AetherNative?.rotateCamera90) {
-    const deg = window.AetherNative.rotateCamera90();
-    store.showToast(`Camera Rotation Offset: +${deg}°`);
-  } else {
-    passthrough.switchNextCamera();
-  }
-});
-document.getElementById('btn-vr-ipd')?.addEventListener('click', () => {
-  applyCardboardIpdPreset(currentIpdPresetIdx + 1);
-  updateVrIpdLabel();
-});
-document.getElementById('btn-vr-ipd-dec')?.addEventListener('click', () => {
-  const cur = store.state.preset.optics.ipdOffset || 0;
-  const next = Math.max(-40, cur - 4);
-  store.updateOptics({ ipdOffset: next });
-  updateVrIpdLabel();
-  store.showToast(`IPD: ${Math.round(64 + next * 0.35)}mm (${next}px)`);
-});
-document.getElementById('btn-vr-ipd-inc')?.addEventListener('click', () => {
-  const cur = store.state.preset.optics.ipdOffset || 0;
-  const next = Math.min(40, cur + 4);
-  store.updateOptics({ ipdOffset: next });
-  updateVrIpdLabel();
-  store.showToast(`IPD: ${Math.round(64 + next * 0.35)}mm (${next > 0 ? '+' : ''}${next}px)`);
-});
-document.getElementById('vr-cam-prompt')?.addEventListener('click', () => {
-  passthrough.startCamera();
-});
-document.getElementById('btn-vr-preset')?.addEventListener('click', () => {
-  const keys = Object.keys(BUILTIN_PRESETS);
-  const next = keys[(keys.indexOf(store.state.preset.theme) + 1) % keys.length];
-  store.loadBuiltinPreset(next);
-});
 
 document.getElementById('btn-preview-single')?.addEventListener('click', () => store.setStudioPreview('single'));
 document.getElementById('btn-preview-cardboard')?.addEventListener('click', () => store.setStudioPreview('cardboard'));
+document.getElementById('btn-toggle-tilt')?.addEventListener('click', () => {
+  store.state.tiltPreview = !store.state.tiltPreview;
+  store.emit(['*']);
+});
+document.getElementById('btn-toggle-fov')?.addEventListener('click', () => {
+  store.state.showFovGuides = !store.state.showFovGuides;
+  store.emit(['*']);
+});
 document.getElementById('btn-toggle-grid')?.addEventListener('click', () => {
   store.state.showGridGuides = !store.state.showGridGuides;
   store.emit(['*']);
 });
 
-// Camera selectors
-function handleCameraChange(val) {
-  if (val === '__sim__') passthrough.stopCamera();
-  else passthrough.startCamera(val);
-}
+// Streamlined VR Pill interactions
+vrFloatingEl?.addEventListener('pointerdown', nudgeVrControls);
+viewportStage?.addEventListener('pointerdown', () => {
+  if (store.state.mode === 'vr') nudgeVrControls();
+});
+
+document.getElementById('btn-vr-home')?.addEventListener('click', exitToHomeOrStudio);
+document.getElementById('btn-vr-share')?.addEventListener('click', openShareModal);
+document.getElementById('btn-vr-rotate')?.addEventListener('click', handleRotateCamera);
+document.getElementById('btn-vr-ipd')?.addEventListener('click', () => {
+  applyCardboardIpdPreset(currentIpdPresetIdx + 1);
+  nudgeVrControls();
+});
+document.getElementById('btn-vr-ipd-dec')?.addEventListener('click', () => {
+  const cur = store.state.preset.optics.ipdMm ?? 64;
+  store.updateOptics({ ipdMm: Math.max(54, cur - 1) });
+  store.showToast(`IPD: ${store.state.preset.optics.ipdMm}mm`);
+  nudgeVrControls();
+});
+document.getElementById('btn-vr-ipd-inc')?.addEventListener('click', () => {
+  const cur = store.state.preset.optics.ipdMm ?? 64;
+  store.updateOptics({ ipdMm: Math.min(76, cur + 1) });
+  store.showToast(`IPD: ${store.state.preset.optics.ipdMm}mm`);
+  nudgeVrControls();
+});
+document.getElementById('btn-vr-preset')?.addEventListener('click', () => {
+  const keys = Object.keys(BUILTIN_PRESETS);
+  const next = keys[(keys.indexOf(store.state.preset.theme) + 1) % keys.length];
+  store.loadBuiltinPreset(next);
+  nudgeVrControls();
+});
+document.getElementById('vr-cam-prompt')?.addEventListener('click', () => passthrough.startCamera('__rear__'));
+
+// Camera dropdown & toggle
 cameraSelectEl?.addEventListener('change', (e) => handleCameraChange(e.target.value));
-vrCameraSelectEl?.addEventListener('change', (e) => handleCameraChange(e.target.value));
 document.getElementById('btn-enable-cam')?.addEventListener('click', () => {
   if (store.state.camera.active) passthrough.stopCamera();
   else passthrough.startCamera();
 });
 
-// Share modal actions
+// Share modal
 document.getElementById('btn-close-share')?.addEventListener('click', closeShareModal);
 shareModal?.addEventListener('click', (e) => { if (e.target === shareModal) closeShareModal(); });
 document.getElementById('btn-copy-preset-text')?.addEventListener('click', copyShareCodeToClipboard);
@@ -870,22 +1485,20 @@ document.getElementById('btn-apply-import')?.addEventListener('click', () => {
   try {
     shareErrorEl.textContent = '';
     store.importPresetText(shareImportText.value);
-    updateVrIpdLabel();
     closeShareModal();
   } catch (err) {
     shareErrorEl.textContent = err.message;
   }
 });
 
-// Gesture simulation bar buttons & keyboard shortcuts
+// Gesture simulation buttons
 document.querySelectorAll('[data-sim-gesture]').forEach((btn) => {
   btn.addEventListener('click', () => {
-    visionGesture.triggerGesture(btn.dataset.simGesture, 0.99, () => {
-      aiEngine.startVoiceListening();
-    });
+    visionGesture.triggerGesture(btn.dataset.simGesture, 0.99, () => aiEngine.startVoiceListening());
   });
 });
 
+// Keyboard shortcuts
 window.addEventListener('keydown', (e) => {
   if (e.target.matches('input, textarea, select')) return;
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'z') {
@@ -897,7 +1510,7 @@ window.addEventListener('keydown', (e) => {
       store.removeWidget(store.state.selectedWidgetId);
     }
   } else if (e.key === 'Escape' && store.state.mode === 'vr') {
-    exitCardboardVrMode();
+    exitToHomeOrStudio();
   }
 });
 
@@ -913,14 +1526,9 @@ if (!store.state.isNativeAndroid) {
   visionGesture.start();
 }
 syncShellState(['*']);
-updateVrIpdLabel();
+store.syncNativeOptics();
 
-if (store.state.isNativeAndroid && window.AetherNative?.updateOptics) {
-  const o = store.state.preset.optics;
-  try { window.AetherNative.updateOptics(o.k1, o.k2, o.ipdOffset, o.fovZoom, o.vignette); } catch (_) {}
-}
-
-// On mobile web auto-entry, automatically request rear camera passthrough
 if (store.state.mode === 'vr' && !store.state.isNativeAndroid) {
   passthrough.startCamera('__rear__');
+  nudgeVrControls();
 }

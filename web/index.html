@@ -3,75 +3,105 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>AETHER HUD — Customizable Cardboard AR HUD Studio & Passthrough Platform</title>
-  <meta name="description" content="Immensely customizable Iron Man, Halo, Modern, and Liquid Glass HUD platform with text copy/paste presets, WebGL2 Google Cardboard camera passthrough, gesture controls, image recognition, and built-in AI." />
-  <meta name="theme-color" content="#090b0f" />
+  <title>AETHER HUD — 3D Curved Cardboard AR HUD Studio & Passthrough Platform</title>
+  <meta name="description" content="Customizable 3D curved-visor Iron Man, Halo MJOLNIR, Modern, Liquid Glass & custom-themed AR HUD with IPD-synced Google Cardboard passthrough, tactical mini-map, compass, biometrics, vision AI, and low-latency Android app." />
+  <meta name="theme-color" content="#080b10" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%230b1220'/%3E%3Cpolygon points='16,4 27,10 27,22 16,28 5,22 5,10' fill='none' stroke='%2338bdf8' stroke-width='2.2'/%3E%3Ccircle cx='16' cy='16' r='3.5' fill='%2338bdf8'/%3E%3C/svg%3E" />
   <link rel="manifest" href="./manifest.json" />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Chakra+Petch:wght@500;600;700&family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500;700&family=Orbitron:wght@600;700;800&family=Rajdhani:wght@600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="./src/styles/studio.css" />
   <link rel="stylesheet" href="./src/styles/hud-themes.css" />
 </head>
 <body>
   <div id="app-root">
-    <!-- TOP COMMAND BAR (Desktop Studio Mode) -->
+    <!-- ======================================================================
+         DESKTOP STUDIO TOP COMMAND BAR
+         ====================================================================== -->
     <header class="studio-topbar">
       <div class="brand-group">
-        <div class="brand-mark" aria-hidden="true">◈</div>
+        <div class="brand-mark" aria-hidden="true">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2">
+            <polygon points="12 2 21 7 21 17 12 22 3 17 3 7"/>
+            <circle cx="12" cy="12" r="3"/>
+          </svg>
+        </div>
         <div class="brand-title">
           <h1>AETHER HUD</h1>
-          <span>Spatial Cardboard Studio</span>
+          <span>3D Curved Visor Studio</span>
         </div>
+        <span class="status-chip" id="latency-chip"><span class="status-dot"></span> 24ms · 60 FPS</span>
       </div>
 
       <div class="topbar-center">
-        <div class="preset-pill-group" role="group" aria-label="HUD Presets">
-          <button type="button" class="preset-pill active" data-load-preset="ironman">Iron Man</button>
-          <button type="button" class="preset-pill" data-load-preset="halo">Halo MJOLNIR</button>
-          <button type="button" class="preset-pill" data-load-preset="modern">Modern</button>
-          <button type="button" class="preset-pill" data-load-preset="liquidglass">Liquid Glass</button>
+        <div class="preset-pill-group" role="group" aria-label="HUD Themes">
+          <button type="button" class="preset-pill active" data-load-preset="ironman">
+            <span class="swatch-dot" style="background:#38f2ff"></span>Iron Man
+          </button>
+          <button type="button" class="preset-pill" data-load-preset="halo">
+            <span class="swatch-dot" style="background:#f4b938"></span>Halo MJOLNIR
+          </button>
+          <button type="button" class="preset-pill" data-load-preset="modern">
+            <span class="swatch-dot" style="background:#34d399"></span>Modern
+          </button>
+          <button type="button" class="preset-pill" data-load-preset="liquidglass">
+            <span class="swatch-dot" style="background:#ffffff"></span>Liquid Glass
+          </button>
         </div>
       </div>
 
       <div class="topbar-actions">
-        <button type="button" class="btn btn-icon" id="btn-undo" title="Undo (Ctrl+Z)">↶</button>
-        <button type="button" class="btn btn-icon" id="btn-redo" title="Redo (Ctrl+Shift+Z)">↷</button>
-        <button type="button" class="btn" id="btn-share">Copy / Paste Preset</button>
-        <button type="button" class="btn btn-vr" id="btn-launch-vr">Cardboard VR Mode</button>
+        <button type="button" class="btn btn-icon" id="btn-undo" title="Undo (Ctrl+Z)" aria-label="Undo">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M9 14 4 9l5-5"/><path d="M20 20v-7a4 4 0 0 0-4-4H4"/></svg>
+        </button>
+        <button type="button" class="btn btn-icon" id="btn-redo" title="Redo (Ctrl+Shift+Z)" aria-label="Redo">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="m15 14 5-5-5-5"/><path d="M4 20v-7a4 4 0 0 1 4-4h12"/></svg>
+        </button>
+        <button type="button" class="btn" id="btn-open-home" title="Open Simplified Phone Home Screen">Phone Home</button>
+        <button type="button" class="btn" id="btn-share">Share / Paste</button>
+        <button type="button" class="btn btn-vr" id="btn-launch-vr">Cardboard VR</button>
       </div>
     </header>
 
-    <!-- MAIN WORKSPACE -->
+    <!-- ======================================================================
+         DESKTOP STUDIO 3-COLUMN WORKSPACE
+         ====================================================================== -->
     <main class="studio-workspace">
-      <!-- LEFT PANEL: Widget Catalog & Layer Stack -->
       <aside class="studio-left">
         <div class="panel-tabs">
-          <button type="button" class="panel-tab active" data-left-tab="widgets">Add Widgets</button>
+          <button type="button" class="panel-tab active" data-left-tab="widgets">Modules</button>
           <button type="button" class="panel-tab" data-left-tab="layers">Layers</button>
         </div>
         <div class="panel-scroll" id="left-panel-body"></div>
       </aside>
 
-      <!-- CENTER VIEWPORT: Live Passthrough & Stereo HUD Stage -->
       <section class="viewport-shell">
         <div class="viewport-toolbar">
           <div class="toolbar-group">
-            <button type="button" class="btn btn-sm active-toggle" id="btn-preview-single">Single View</button>
-            <button type="button" class="btn btn-sm" id="btn-preview-cardboard">Cardboard Stereo</button>
-            <button type="button" class="btn btn-sm" id="btn-toggle-grid">Grid</button>
+            <div class="segmented-control">
+              <button type="button" class="seg-btn active" id="btn-preview-single">3D Visor</button>
+              <button type="button" class="seg-btn" id="btn-preview-cardboard">Cardboard Stereo</button>
+            </div>
+            <button type="button" class="btn btn-sm active-toggle" id="btn-toggle-tilt" title="Interactive 3D head-motion tilt preview">3D Tilt</button>
+            <button type="button" class="btn btn-sm" id="btn-toggle-fov" title="Show Cardboard Lens FOV Safe-Zone">FOV Ring</button>
+            <button type="button" class="btn btn-sm" id="btn-toggle-grid" title="Toggle Snap Grid">Grid</button>
           </div>
 
           <div class="toolbar-group">
-            <select id="camera-select" class="select" style="width:auto;max-width:210px;height:26px;padding:2px 8px;font-size:11px" aria-label="Select Camera"></select>
-            <button type="button" class="btn btn-sm btn-primary" id="btn-enable-cam">Toggle Camera</button>
-            <span class="status-chip" id="latency-chip"><span class="status-dot"></span> 19ms · 60 FPS</span>
+            <span class="ipd-toolbar-chip" id="studio-ipd-chip">IPD 64mm · 24° 3D</span>
+            <select id="camera-select" class="select select-compact" aria-label="Select Camera"></select>
+            <button type="button" class="btn btn-sm btn-primary" id="btn-enable-cam">Camera</button>
           </div>
         </div>
 
         <div class="viewport-stage" id="viewport-stage">
           <canvas id="passthrough-canvas"></canvas>
           <div class="stage-grid-guides" id="stage-grid-guides" style="display:none"></div>
+          <div class="stage-fov-guides" id="stage-fov-guides" style="display:none">
+            <div class="fov-ring-eye left" id="fov-ring-left"><span>LEFT FOV SWEET SPOT</span></div>
+            <div class="fov-ring-eye right" id="fov-ring-right"><span>RIGHT FOV SWEET SPOT</span></div>
+          </div>
           <canvas id="vision-overlay-canvas"></canvas>
 
           <div class="hud-eyes-container">
@@ -88,50 +118,63 @@
         </div>
       </section>
 
-      <!-- RIGHT PANEL: Inspector (Object / Style / Cardboard Optics) -->
       <aside class="studio-right">
         <div class="panel-tabs">
-          <button type="button" class="panel-tab active" data-right-tab="widget">Object</button>
-          <button type="button" class="panel-tab" data-right-tab="theme">Theme &amp; Sim</button>
-          <button type="button" class="panel-tab" data-right-tab="optics">Optics &amp; ms</button>
+          <button type="button" class="panel-tab active" data-right-tab="widget">Module</button>
+          <button type="button" class="panel-tab" data-right-tab="theme">Themes</button>
+          <button type="button" class="panel-tab" data-right-tab="optics">Optics &amp; IPD</button>
         </div>
         <div class="panel-scroll" id="right-panel-body"></div>
       </aside>
     </main>
 
-    <!-- BOTTOM GESTURE TEST & HINT BAR -->
+    <!-- ======================================================================
+         DESKTOP STUDIO BOTTOM GESTURE BAR
+         ====================================================================== -->
     <footer class="studio-bottombar">
       <div class="gesture-sim-bar">
-        <span style="font-weight:600;color:var(--studio-text)">Test Gestures:</span>
-        <button type="button" class="btn btn-sm" data-sim-gesture="PINCH_TAP">👌 Pinch / Air-Tap</button>
-        <button type="button" class="btn btn-sm" data-sim-gesture="SWIPE_LEFT">👈 Swipe Left</button>
-        <button type="button" class="btn btn-sm" data-sim-gesture="SWIPE_RIGHT">👉 Swipe Right</button>
-        <button type="button" class="btn btn-sm" data-sim-gesture="OPEN_PALM">🖐 Open Palm (AI)</button>
-        <button type="button" class="btn btn-sm" data-sim-gesture="FIST_HIDE">✊ Fist (Hide HUD)</button>
-        <button type="button" class="btn btn-sm" data-sim-gesture="PEACE_SCAN">✌ Peace (Scan)</button>
+        <span class="bar-label">Simulate Gestures</span>
+        <button type="button" class="btn btn-sm" data-sim-gesture="PINCH_TAP">Pinch / Tap</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="SWIPE_LEFT">Swipe Left</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="SWIPE_RIGHT">Swipe Right</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="OPEN_PALM">Open Palm (AI)</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="FIST_HIDE">Fist (Dim HUD)</button>
+        <button type="button" class="btn btn-sm" data-sim-gesture="PEACE_SCAN">Peace (Scan)</button>
       </div>
-      <div>Drag widgets to move · Drag corner to resize · Desktop = Studio · Phone = Cardboard VR</div>
+      <div class="bar-hint">Move cursor over stage for 3D tilt · Drag modules to reposition · Corner handle to resize</div>
     </footer>
 
-    <!-- MOBILE VR MODE FLOATING BAR -->
+    <!-- ======================================================================
+         SIMPLIFIED PHONE APP HOME SCREEN (Auto-shown on Phone & Android App)
+         ====================================================================== -->
+    <section class="phone-home-screen" id="phone-home-screen" aria-label="AETHER HUD Home Screen">
+      <div class="phone-home-inner" id="phone-home-body"></div>
+    </section>
+
+    <!-- ======================================================================
+         STREAMLINED IN-VR FLOATING CONTROL PILL (Auto-hides in Cardboard VR)
+         ====================================================================== -->
     <div class="vr-floating-controls" id="vr-floating-controls">
-      <button type="button" class="btn btn-sm" id="btn-exit-vr">Studio</button>
-      <button type="button" class="btn btn-sm" id="btn-vr-preset">Preset</button>
-      <select id="vr-camera-select" class="select" style="width:118px;height:26px;padding:2px 6px;font-size:11px"></select>
-      <button type="button" class="btn btn-sm" id="btn-vr-rotate" title="Rotate Camera 90°">↻</button>
-      <button type="button" class="btn btn-sm" id="btn-vr-ipd-dec" title="Narrower Pupil Distance">−</button>
-      <button type="button" class="btn btn-sm" id="btn-vr-ipd" title="Cycle Google Cardboard Pupil Distance (IPD)">IPD 64mm</button>
-      <button type="button" class="btn btn-sm" id="btn-vr-ipd-inc" title="Wider Pupil Distance">+</button>
-      <button type="button" class="btn btn-sm btn-primary" id="btn-vr-share">Paste</button>
+      <button type="button" class="vr-pill-btn" id="btn-vr-home" title="Home Screen">Home</button>
+      <div class="vr-ipd-stepper">
+        <button type="button" class="vr-pill-btn" id="btn-vr-ipd-dec" title="Narrower IPD">−</button>
+        <button type="button" class="vr-pill-btn vr-pill-readout" id="btn-vr-ipd" title="Cycle Cardboard IPD Preset">64mm</button>
+        <button type="button" class="vr-pill-btn" id="btn-vr-ipd-inc" title="Wider IPD">+</button>
+      </div>
+      <button type="button" class="vr-pill-btn" id="btn-vr-preset" title="Cycle Theme">Theme</button>
+      <button type="button" class="vr-pill-btn" id="btn-vr-rotate" title="Rotate Camera 90°">↻</button>
+      <button type="button" class="vr-pill-btn vr-pill-accent" id="btn-vr-share" title="Paste Preset">Sync</button>
     </div>
 
-    <button type="button" class="vr-cam-prompt" id="vr-cam-prompt">📷 Tap to Enable Camera Passthrough</button>
+    <button type="button" class="vr-cam-prompt" id="vr-cam-prompt">Tap to Enable Live Camera Passthrough</button>
 
-    <!-- TEXT-BASED COPY & PASTE PRESET SHARE MODAL -->
+    <!-- ======================================================================
+         TEXT-BASED COPY & PASTE PRESET SHARE MODAL
+         ====================================================================== -->
     <div class="modal-backdrop" id="share-modal" role="dialog" aria-modal="true" aria-labelledby="share-modal-title">
       <div class="modal-card">
         <div class="modal-header">
-          <h2 id="share-modal-title">Copy &amp; Paste Preset Sharing (AETHER1)</h2>
+          <h2 id="share-modal-title">Sync &amp; Share Preset (AETHER1)</h2>
           <button type="button" class="btn btn-sm btn-ghost" id="btn-close-share">✕</button>
         </div>
         <div class="modal-body">
@@ -151,11 +194,11 @@
 
           <div class="field-row">
             <label class="field-label">
-              <span>Paste Someone Else's Preset Code (or Raw JSON)</span>
+              <span>Paste Preset Code (or Raw JSON)</span>
             </label>
-            <textarea class="textarea" id="share-import-text" placeholder="Paste AETHER1:... code or share URL here to instantly apply their HUD layout, style, widgets, and Cardboard optics..."></textarea>
+            <textarea class="textarea" id="share-import-text" placeholder="Paste AETHER1:... code or share URL here to apply layout, custom theme, modules, and IPD calibration..."></textarea>
             <div id="share-import-error" style="color:#fca5a5;font-size:11px;min-height:14px"></div>
-            <button type="button" class="btn btn-vr" id="btn-apply-import">Apply Pasted Preset</button>
+            <button type="button" class="btn btn-vr" id="btn-apply-import">Apply Preset</button>
           </div>
         </div>
       </div>

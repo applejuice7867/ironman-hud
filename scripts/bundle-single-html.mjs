@@ -8,8 +8,10 @@
 
 import fs from 'node:fs';
 import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 
-const root = '/home/antigravity/aether-hud';
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const root = path.resolve(__dirname, '..');
 const webDir = path.join(root, 'web');
 
 const html = fs.readFileSync(path.join(webDir, 'index.html'), 'utf8');
