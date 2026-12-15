@@ -1,29 +1,35 @@
 package com.aetherhud.vr;
 
+import android.graphics.Bitmap;
 import android.graphics.SurfaceTexture;
 import android.opengl.GLES11Ext;
 import android.opengl.GLES20;
 import android.opengl.GLSurfaceView;
 import android.opengl.Matrix;
 import android.os.SystemClock;
+import android.util.Base64;
 import android.util.Log;
+import java.io.ByteArrayOutputStream;
 import java.nio.ByteBuffer;
 import java.nio.ByteOrder;
 import java.nio.FloatBuffer;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import javax.microedition.khronos.egl.EGLConfig;
 import javax.microedition.khronos.opengles.GL10;
 
 /**
- * Universal zero-copy OpenGL ES 2.0 dual-eye Google Cardboard passthrough renderer.
- *
- * Automatically compensates for display orientation (ROTATION_90 vs ROTATION_270)
- * and HAL SurfaceTexture orientation so passthrough is upright in both landscape
- * orientations, plus supports a 1-tap manual 90-degree rotation override.
+ * Universal zero-copy OpenGL ES 2.0 dual-eye Google Cardboard passthrough renderer
+ * with an ultra-lightweight offscreen 192x108 FBO vision tap (~3Hz) so real
+ * on-device object recognition (COCO-SSD / Edge-CV) and Multimodal AI Vision
+ * analyze live Camera2 frames without slowing down the 60/120fps stereo pass.
  */
 public class CardboardGLRenderer implements GLSurfaceView.Renderer {
 
     private static final String TAG = "AetherGL";
+    private static final int VISION_W = 192;
+    private static final int VISION_H = 108;
 
     public interface SurfaceReadyCallback {
         void onSurfaceReady(SurfaceTexture surfaceTexture);
@@ -31,6 +37,10 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
 
     public interface TelemetryCallback {
         void onTelemetry(double latencyMs, double fps);
+    }
+
+    public interface VisionFrameCallback {
+        void onVisionFrameJpeg(String base64Jpeg);
     }
 
     public volatile float k1 = 0.22f;
@@ -45,20 +55,39 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
     public volatile boolean realtimeTimestampClock = true;
     public volatile int manualRotationOffsetDeg = 0;
 
+    public volatile boolean visionCaptureEnabled = true;
+    public volatile boolean captureSingleSnapshotNow = false;
+
     private final SurfaceReadyCallback surfaceReadyCallback;
     private final TelemetryCallback telemetryCallback;
+    private VisionFrameCallback visionFrameCallback = null;
     private Runnable onFrameAvailableNotify = null;
 
     public void setOnFrameAvailableNotify(Runnable r) {
         this.onFrameAvailableNotify = r;
     }
 
+    public void setVisionFrameCallback(VisionFrameCallback cb) {
+        this.visionFrameCallback = cb;
+    }
+
     private int program = 0;
+    private int visionProgram = 0;
     private int oesTextureId = 0;
+    private int visionFboId = 0;
+    private int visionTexId = 0;
+    private int screenW = 1280;
+    private int screenH = 720;
+
     private SurfaceTexture surfaceTexture = null;
     private final AtomicBoolean frameAvailable = new AtomicBoolean(false);
+    private final AtomicBoolean visionEncodingBusy = new AtomicBoolean(false);
     private final float[] texMatrix = new float[16];
+    private final ExecutorService visionExecutor = Executors.newSingleThreadExecutor();
+    private final ByteBuffer visionPixelBuf = ByteBuffer.allocateDirect(VISION_W * VISION_H * 4).order(ByteOrder.nativeOrder());
+    private long lastVisionCaptureMs = 0L;
 
+    // Main stereo shader uniforms
     private int uCamTexLoc = -1;
     private int uTexMatrixLoc = -1;
     private int uK1Loc = -1;
@@ -70,6 +99,14 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
     private int uSinRotLoc = -1;
     private int uMirrorXLoc = -1;
     private int aPosLoc = -1;
+
+    // Vision FBO single-eye upright shader uniforms
+    private int vCamTexLoc = -1;
+    private int vTexMatrixLoc = -1;
+    private int vCosRotLoc = -1;
+    private int vSinRotLoc = -1;
+    private int vMirrorXLoc = -1;
+    private int vPosLoc = -1;
 
     private int frameCounter = 0;
     private long lastTelemetryNs = SystemClock.elapsedRealtimeNanos();
@@ -132,6 +169,28 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         + "    gl_FragColor = vec4(color, 1.0);\n"
         + "}\n";
 
+    // Clean upright single-eye shader for lightweight 192x108 Vision & AI FBO capture
+    private static final String VISION_FRAG_SHADER =
+        "#extension GL_OES_EGL_image_external : require\n"
+        + "precision mediump float;\n"
+        + "varying vec2 vUv;\n"
+        + "uniform samplerExternalOES uCamTex;\n"
+        + "uniform mat4 uTexMatrix;\n"
+        + "uniform float uCosRot;\n"
+        + "uniform float uSinRot;\n"
+        + "uniform float uMirrorX;\n"
+        + "void main() {\n"
+        + "    vec2 centered = vec2(vUv.x, 1.0 - vUv.y) * 2.0 - 1.0;\n"
+        + "    if (uMirrorX > 0.5) centered.x = -centered.x;\n"
+        + "    vec2 rotated = vec2(\n"
+        + "        centered.x * uCosRot + centered.y * uSinRot,\n"
+        + "       -centered.x * uSinRot + centered.y * uCosRot\n"
+        + "    );\n"
+        + "    vec2 sampleUv = clamp(rotated * 0.5 + 0.5, 0.0, 1.0);\n"
+        + "    vec2 transformedUv = (uTexMatrix * vec4(sampleUv, 0.0, 1.0)).xy;\n"
+        + "    gl_FragColor = vec4(texture2D(uCamTex, transformedUv).rgb, 1.0);\n"
+        + "}\n";
+
     public CardboardGLRenderer(SurfaceReadyCallback surfaceReadyCallback, TelemetryCallback telemetryCallback) {
         this.surfaceReadyCallback = surfaceReadyCallback;
         this.telemetryCallback = telemetryCallback;
@@ -159,8 +218,6 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE);
 
         program = buildProgram(VERTEX_SHADER, FRAGMENT_SHADER);
-        GLES20.glUseProgram(program);
-
         uCamTexLoc = GLES20.glGetUniformLocation(program, "uCamTex");
         uTexMatrixLoc = GLES20.glGetUniformLocation(program, "uTexMatrix");
         uK1Loc = GLES20.glGetUniformLocation(program, "uK1");
@@ -172,6 +229,29 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         uSinRotLoc = GLES20.glGetUniformLocation(program, "uSinRot");
         uMirrorXLoc = GLES20.glGetUniformLocation(program, "uMirrorX");
         aPosLoc = GLES20.glGetAttribLocation(program, "aPos");
+
+        // Setup lightweight 192x108 FBO for live Vision & AI camera frame analysis
+        visionProgram = buildProgram(VERTEX_SHADER, VISION_FRAG_SHADER);
+        vCamTexLoc = GLES20.glGetUniformLocation(visionProgram, "uCamTex");
+        vTexMatrixLoc = GLES20.glGetUniformLocation(visionProgram, "uTexMatrix");
+        vCosRotLoc = GLES20.glGetUniformLocation(visionProgram, "uCosRot");
+        vSinRotLoc = GLES20.glGetUniformLocation(visionProgram, "uSinRot");
+        vMirrorXLoc = GLES20.glGetUniformLocation(visionProgram, "uMirrorX");
+        vPosLoc = GLES20.glGetAttribLocation(visionProgram, "aPos");
+
+        int[] fboIds = new int[1];
+        int[] fboTexIds = new int[1];
+        GLES20.glGenFramebuffers(1, fboIds, 0);
+        GLES20.glGenTextures(1, fboTexIds, 0);
+        visionFboId = fboIds[0];
+        visionTexId = fboTexIds[0];
+        GLES20.glBindTexture(GLES20.GL_TEXTURE_2D, visionTexId);
+        GLES20.glTexImage2D(GLES20.GL_TEXTURE_2D, 0, GLES20.GL_RGBA, VISION_W, VISION_H, 0, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, null);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_LINEAR);
+        GLES20.glTexParameteri(GLES20.GL_TEXTURE_2D, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, visionFboId);
+        GLES20.glFramebufferTexture2D(GLES20.GL_FRAMEBUFFER, GLES20.GL_COLOR_ATTACHMENT0, GLES20.GL_TEXTURE_2D, visionTexId, 0);
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
 
         SurfaceTexture st = new SurfaceTexture(oesTextureId);
         st.setOnFrameAvailableListener(unused -> {
@@ -187,7 +267,9 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
 
     @Override
     public void onSurfaceChanged(GL10 gl, int width, int height) {
-        GLES20.glViewport(0, 0, width, height);
+        screenW = Math.max(1, width);
+        screenH = Math.max(1, height);
+        GLES20.glViewport(0, 0, screenW, screenH);
     }
 
     @Override
@@ -204,14 +286,11 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
             }
         }
 
-        // Detect whether Camera2 HAL already transposed texMatrix into portrait space
         boolean halTransposed = Math.abs(texMatrix[1]) > Math.abs(texMatrix[0]);
         int autoRotDeg;
         if (halTransposed) {
-            // HAL oriented buffer for ROTATION_0 (portrait); compensate by current display rotation
             autoRotDeg = displayRotationDeg;
         } else {
-            // Raw landscape sensor matrix; compensate for sensor vs display orientation
             autoRotDeg = isFrontCamera
                 ? (displayRotationDeg + sensorOrientationDeg) % 360
                 : (displayRotationDeg - sensorOrientationDeg + 360) % 360;
@@ -221,6 +300,9 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         float cosRot = (float) Math.cos(rad);
         float sinRot = (float) Math.sin(rad);
 
+        // 1. Primary Stereo Cardboard Passthrough Draw (<1ms GPU)
+        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+        GLES20.glViewport(0, 0, screenW, screenH);
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT);
         GLES20.glUseProgram(program);
 
@@ -242,6 +324,21 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
         GLES20.glVertexAttribPointer(aPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer);
         GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
 
+        // 2. Throttled ~3Hz lightweight 192x108 FBO readback for live Object Recognition & AI Vision
+        long nowMs = SystemClock.elapsedRealtime();
+        boolean shouldTapVision = visionFrameCallback != null
+            && visionProgram != 0
+            && visionFboId != 0
+            && (captureSingleSnapshotNow || (visionCaptureEnabled && nowMs - lastVisionCaptureMs >= 330L))
+            && visionEncodingBusy.compareAndSet(false, true);
+
+        if (shouldTapVision) {
+            captureSingleSnapshotNow = false;
+            lastVisionCaptureMs = nowMs;
+            captureVisionFrameOffscreen(cosRot, sinRot);
+        }
+
+        // 3. Latency & FPS telemetry
         frameCounter++;
         long nowNs = realtimeTimestampClock ? SystemClock.elapsedRealtimeNanos() : System.nanoTime();
         long elapsedNs = nowNs - lastTelemetryNs;
@@ -260,6 +357,54 @@ public class CardboardGLRenderer implements GLSurfaceView.Renderer {
             if (telemetryCallback != null) {
                 telemetryCallback.onTelemetry(latencyMs, fps);
             }
+        }
+    }
+
+    private void captureVisionFrameOffscreen(float cosRot, float sinRot) {
+        try {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, visionFboId);
+            GLES20.glViewport(0, 0, VISION_W, VISION_H);
+            GLES20.glUseProgram(visionProgram);
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0);
+            GLES20.glBindTexture(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, oesTextureId);
+            GLES20.glUniform1i(vCamTexLoc, 0);
+            GLES20.glUniformMatrix4fv(vTexMatrixLoc, 1, false, texMatrix, 0);
+            GLES20.glUniform1f(vCosRotLoc, cosRot);
+            GLES20.glUniform1f(vSinRotLoc, sinRot);
+            GLES20.glUniform1f(vMirrorXLoc, isFrontCamera ? 1.0f : 0.0f);
+            GLES20.glEnableVertexAttribArray(vPosLoc);
+            GLES20.glVertexAttribPointer(vPosLoc, 2, GLES20.GL_FLOAT, false, 0, quadBuffer);
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4);
+
+            visionPixelBuf.rewind();
+            GLES20.glReadPixels(0, 0, VISION_W, VISION_H, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, visionPixelBuf);
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, screenW, screenH);
+
+            final byte[] copy = new byte[VISION_W * VISION_H * 4];
+            visionPixelBuf.rewind();
+            visionPixelBuf.get(copy);
+
+            visionExecutor.execute(() -> {
+                try {
+                    Bitmap bmp = Bitmap.createBitmap(VISION_W, VISION_H, Bitmap.Config.ARGB_8888);
+                    bmp.copyPixelsFromBuffer(ByteBuffer.wrap(copy));
+                    ByteArrayOutputStream baos = new ByteArrayOutputStream(6144);
+                    bmp.compress(Bitmap.CompressFormat.JPEG, 62, baos);
+                    bmp.recycle();
+                    String b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP);
+                    VisionFrameCallback cb = visionFrameCallback;
+                    if (cb != null) cb.onVisionFrameJpeg(b64);
+                } catch (Exception e) {
+                    Log.w(TAG, "Vision JPEG encode error", e);
+                } finally {
+                    visionEncodingBusy.set(false);
+                }
+            });
+        } catch (Exception e) {
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0);
+            GLES20.glViewport(0, 0, screenW, screenH);
+            visionEncodingBusy.set(false);
         }
     }
 

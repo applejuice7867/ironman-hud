@@ -563,110 +563,130 @@ export class HudWidgetRenderer {
       case 'map': {
         if (!all && !changedKeys.includes('nav') && !changedKeys.includes('telemetry')) return;
         const nav = state.nav;
-        const zoom = w.config?.zoom || 1;
-        const wp = nav.waypoints[nav.activeWaypointIdx] || nav.waypoints[0];
-        const rangeM = zoom >= 1.5 ? 100 : zoom <= 0.75 ? 500 : 250;
-        if (badge) badge.textContent = nav.gpsActive ? `GPS · ${rangeM}M` : `${rangeM}M`;
+        const zoomLvl = w.config?.tileZoom || (w.config?.zoom >= 1.4 ? 17 : w.config?.zoom <= 0.8 ? 14 : 16);
+        const mapMode = w.config?.mapMode || 'live'; // 'live' (GPS tiles + HUD heading) | 'gmaps' (Google Maps embed)
+        const lat = Number(nav.lat || 22.3193);
+        const lon = Number(nav.lon || 114.1694);
+        const hdg = Math.round(((nav.heading || 0) % 360 + 360) % 360);
+        if (badge) badge.textContent = nav.gpsActive ? `GPS · Z${zoomLvl}` : `MAP · Z${zoomLvl}`;
 
-        const px = nav.posX * 200;
-        const py = nav.posY * 150;
-        const wx = (wp?.x ?? 0.72) * 200;
-        const wy = (wp?.y ?? 0.24) * 150;
-        const hdg = nav.heading || 38;
-        const isHalo = resolvedStyle === 'halo';
-        const isIron = resolvedStyle === 'ironman';
+        // Compute slippy-map tile coordinates for live GPS street map
+        const n = Math.pow(2, zoomLvl);
+        const xf = ((lon + 180) / 360) * n;
+        const latRad = (lat * Math.PI) / 180;
+        const yf = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+        const tx = Math.floor(xf);
+        const ty = Math.floor(yf);
+        const offX = (xf - tx) * 256;
+        const offY = (yf - ty) * 256;
+
+        const mapKey = `${mapMode}:${zoomLvl}:${tx}:${ty}:${resolvedStyle}:${nav.gpsActive ? 1 : 0}`;
+        const canPatchHeadingOnly = body.dataset.mapKey === mapKey && mapMode === 'live';
+
+        if (canPatchHeadingOnly) {
+          const arrowEl = body.querySelector('[data-map-heading-arrow]');
+          if (arrowEl) arrowEl.setAttribute('transform', `translate(100 75) rotate(${hdg})`);
+          const coordEl = body.querySelector('[data-map-coords]');
+          if (coordEl) coordEl.textContent = nav.gpsActive ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : `${hdg}° · Tap GPS`;
+          break;
+        }
+
+        body.dataset.mapKey = mapKey;
+        const tileImgs = [];
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const tileX = ((tx + dx) % n + n) % n;
+            const tileY = Math.max(0, Math.min(n - 1, ty + dy));
+            const leftPx = (dx + 1) * 256;
+            const topPx = (dy + 1) * 256;
+            const url = `https://a.basemaps.cartocdn.com/dark_all/${zoomLvl}/${tileX}/${tileY}.png`;
+            tileImgs.push(`<img src="${url}" alt="" loading="lazy" decoding="async" style="left:${leftPx}px;top:${topPx}px" onerror="this.style.opacity='0'" />`);
+          }
+        }
+        const gridShiftX = Math.round(-(256 + offX));
+        const gridShiftY = Math.round(-(256 + offY));
+        const gmapsEmbedUrl = `https://maps.google.com/maps?q=${lat.toFixed(6)},${lon.toFixed(6)}&z=${zoomLvl}&output=embed`;
 
         body.innerHTML = `
           <div class="hud-map-stage">
-            <svg viewBox="0 0 200 150" class="hud-map-svg">
-              <defs>
-                <radialGradient id="mapCone-${eye.id}-${w.id}" cx="50%" cy="100%" r="100%">
-                  <stop offset="0%" stop-color="${accent}" stop-opacity="0.45"/>
-                  <stop offset="100%" stop-color="${accent}" stop-opacity="0.0"/>
-                </radialGradient>
-              </defs>
-              <g transform="translate(100 75) scale(${zoom}) translate(-100 -75)">
-                ${isHalo ? `
-                  <!-- UNSC Topographical contour lines & tactical grid -->
-                  <path d="M 10 35 Q 60 15 110 38 T 195 28" fill="none" stroke="${accent}" stroke-opacity="0.18" stroke-width="1"/>
-                  <path d="M 5 75 Q 75 55 125 82 T 198 68" fill="none" stroke="${accent}" stroke-opacity="0.22" stroke-width="1"/>
-                  <path d="M 12 118 Q 85 95 140 125 T 195 112" fill="none" stroke="${accent}" stroke-opacity="0.18" stroke-width="1"/>
-                  <path d="M 0 50 L 200 50 M 0 100 L 200 100 M 50 0 L 50 150 M 100 0 L 100 150 M 150 0 L 150 150" stroke="${sec}" stroke-opacity="0.14" stroke-width="0.7"/>
-                  <rect x="28" y="22" width="26" height="18" fill="${accent}" fill-opacity="0.09" stroke="${accent}" stroke-opacity="0.35" stroke-width="0.8"/>
-                  <rect x="132" y="96" width="32" height="22" fill="${accent}" fill-opacity="0.09" stroke="${accent}" stroke-opacity="0.35" stroke-width="0.8"/>
-                ` : `
-                  <!-- Sleek Holographic / Spatial vector street grid -->
-                  <path d="M 0 38 L 200 32 M 0 78 L 200 84 M 0 120 L 200 112" stroke="${accent}" stroke-opacity="0.22" stroke-width="${isIron ? '1.2' : '1.6'}"/>
-                  <path d="M 42 0 L 36 150 M 96 0 L 104 150 M 152 0 L 146 150" stroke="${accent}" stroke-opacity="0.22" stroke-width="${isIron ? '1.2' : '1.6'}"/>
-                  <path d="M 38 78 L 100 36 L 150 34" fill="none" stroke="${accent}" stroke-opacity="0.35" stroke-width="2"/>
-                  <rect x="46" y="42" width="44" height="30" rx="2" fill="${accent}" fill-opacity="0.08" stroke="${accent}" stroke-opacity="0.25" stroke-width="0.8"/>
-                  <rect x="108" y="40" width="34" height="36" rx="2" fill="${accent}" fill-opacity="0.08" stroke="${accent}" stroke-opacity="0.25" stroke-width="0.8"/>
-                  <rect x="44" y="86" width="48" height="26" rx="2" fill="${accent}" fill-opacity="0.06" stroke="${accent}" stroke-opacity="0.2" stroke-width="0.8"/>
-                `}
-                <!-- Distance range rings -->
-                <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="34" fill="none" stroke="${accent}" stroke-opacity="0.2" stroke-dasharray="3 4"/>
-                <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="66" fill="none" stroke="${accent}" stroke-opacity="0.12" stroke-dasharray="2 5"/>
-                <!-- Route line to active waypoint -->
-                ${w.config?.showRoute !== false ? `
-                  <path d="M ${px.toFixed(1)} ${py.toFixed(1)} Q ${((px + wx) / 2 - 12).toFixed(1)} ${((py + wy) / 2 - 10).toFixed(1)} ${wx.toFixed(1)} ${wy.toFixed(1)}"
-                    fill="none" stroke="${sec}" stroke-width="1.8" stroke-dasharray="5 3" opacity="0.9"/>
-                ` : ''}
-                <!-- Waypoint markers -->
-                ${nav.waypoints.map((item, idx) => {
-                  const active = idx === nav.activeWaypointIdx;
-                  const ix = item.x * 200;
-                  const iy = item.y * 150;
-                  return `
-                    <g opacity="${active ? '1' : '0.45'}">
-                      ${active ? `<circle cx="${ix}" cy="${iy}" r="9" fill="none" stroke="${sec}" stroke-width="1" stroke-dasharray="3 2"/>` : ''}
-                      <polygon points="${ix},${iy - 5} ${ix + 5},${iy} ${ix},${iy + 5} ${ix - 5},${iy}" fill="${active ? sec : accent}"/>
-                      ${active ? `<text x="${ix}" y="${iy - 9}" text-anchor="middle" fill="${sec}" font-size="7" font-family="var(--font-mono)" font-weight="700">${escapeHtml(item.name)}</text>` : ''}
-                    </g>
-                  `;
-                }).join('')}
-                <!-- User heading cone & chevron -->
-                <g transform="translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${hdg})">
-                  <path d="M 0 0 L -18 -38 A 42 42 0 0 1 18 -38 Z" fill="url(#mapCone-${eye.id}-${w.id})"/>
-                  <polygon points="0,-7 5,5 0,2 -5,5" fill="${accent}" stroke="#02060c" stroke-width="0.8"/>
-                </g>
-              </g>
-            </svg>
+            <div class="hud-map-viewport map-theme-${resolvedStyle}">
+              ${mapMode === 'gmaps' ? `
+                <iframe
+                  class="hud-gmaps-iframe"
+                  src="${gmapsEmbedUrl}"
+                  title="Google Maps HUD"
+                  loading="lazy"
+                  referrerpolicy="no-referrer-when-downgrade"
+                ></iframe>
+              ` : `
+                <div class="hud-map-tiles-wrap" style="transform:translate(${gridShiftX}px, ${gridShiftY}px)">
+                  ${tileImgs.join('')}
+                </div>
+                <svg viewBox="0 0 200 150" class="hud-map-overlay-svg">
+                  <defs>
+                    <radialGradient id="mapCone-${eye.id}-${w.id}" cx="50%" cy="100%" r="100%">
+                      <stop offset="0%" stop-color="${accent}" stop-opacity="0.52"/>
+                      <stop offset="100%" stop-color="${accent}" stop-opacity="0.0"/>
+                    </radialGradient>
+                  </defs>
+                  <circle cx="100" cy="75" r="34" fill="none" stroke="${accent}" stroke-opacity="0.32" stroke-dasharray="3 4"/>
+                  <circle cx="100" cy="75" r="64" fill="none" stroke="${accent}" stroke-opacity="0.16" stroke-dasharray="2 5"/>
+                  <g data-map-heading-arrow="1" transform="translate(100 75) rotate(${hdg})">
+                    <path d="M 0 0 L -18 -40 A 44 44 0 0 1 18 -40 Z" fill="url(#mapCone-${eye.id}-${w.id})"/>
+                    <polygon points="0,-7 5,5 0,2 -5,5" fill="${accent}" stroke="#02060c" stroke-width="0.9"/>
+                  </g>
+                </svg>
+              `}
+            </div>
             <div class="hud-map-footer">
-              <span class="map-wp-info">${escapeHtml((wp?.name || 'SECTOR').split(' ')[0])} · ${wp?.distM || 0}m</span>
+              <span class="map-wp-info" data-map-coords="1">${nav.gpsActive ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : `${hdg}° · Tap GPS`}</span>
               <div class="map-btns">
-                <button type="button" class="hud-chip-btn" data-map-wp="1" title="Next Waypoint">WP</button>
-                <button type="button" class="hud-chip-btn" data-map-zoom="1" title="Cycle Zoom">${zoom >= 1.4 ? '100m' : zoom <= 0.8 ? '500m' : '250m'}</button>
-                <button type="button" class="hud-chip-btn" data-map-gps="1" title="Live GPS">${nav.gpsActive ? 'GPS✓' : 'GPS'}</button>
+                <button type="button" class="hud-chip-btn" data-map-mode="1" title="Switch Live Tiles / Google Maps Embed">${mapMode === 'gmaps' ? 'Tiles' : 'GMaps'}</button>
+                <button type="button" class="hud-chip-btn" data-map-zoom="1" title="Zoom">Z${zoomLvl}</button>
+                <button type="button" class="hud-chip-btn" data-map-gps="1" title="Lock Live GPS">${nav.gpsActive ? 'GPS✓' : 'GPS'}</button>
+                <button type="button" class="hud-chip-btn" data-map-nav="1" title="Open Google Maps Navigation">Nav</button>
               </div>
             </div>
           </div>
         `;
 
-        body.querySelector('[data-map-wp]')?.addEventListener('click', (e) => {
+        body.querySelector('[data-map-mode]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.store.cycleWaypoint();
+          this.store.updateWidget(w.id, { config: { mapMode: mapMode === 'gmaps' ? 'live' : 'gmaps' } }, false);
         });
         body.querySelector('[data-map-zoom]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          const nextZoom = zoom >= 1.4 ? 0.75 : zoom <= 0.8 ? 1.0 : 1.5;
-          this.store.updateWidget(w.id, { config: { zoom: nextZoom } }, false);
+          const nextZ = zoomLvl >= 17 ? 14 : zoomLvl <= 14 ? 16 : 17;
+          this.store.updateWidget(w.id, { config: { tileZoom: nextZ } }, false);
+        });
+        body.querySelector('[data-map-nav]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.store.openGoogleMaps(state.nav.destination || '');
         });
         body.querySelector('[data-map-gps]')?.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (window.AetherNative?.requestLocationNow) {
+            window.AetherNative.requestLocationNow();
+            this.store.showToast('Requesting live Android GPS lock...');
+            return;
+          }
           if (!navigator.geolocation) {
-            this.store.showToast('Geolocation unavailable — using tactical simulation', 'error');
+            this.store.showToast('Geolocation unavailable in this browser', 'error');
             return;
           }
           navigator.geolocation.getCurrentPosition(
             (pos) => {
-              this.store.state.nav.lat = Number(pos.coords.latitude.toFixed(4));
-              this.store.state.nav.lon = Number(pos.coords.longitude.toFixed(4));
+              this.store.state.nav.lat = Number(pos.coords.latitude.toFixed(6));
+              this.store.state.nav.lon = Number(pos.coords.longitude.toFixed(6));
               this.store.state.nav.altitudeM = Math.round(pos.coords.altitude || 42);
+              this.store.state.nav.speedKmh = pos.coords.speed ? Number((pos.coords.speed * 3.6).toFixed(1)) : 0;
               this.store.state.nav.gpsActive = true;
-              this.store.showToast(`GPS Locked: ${this.store.state.nav.lat}, ${this.store.state.nav.lon}`);
+              this.store.showToast(`GPS Locked: ${this.store.state.nav.lat.toFixed(4)}, ${this.store.state.nav.lon.toFixed(4)}`);
               this.store.emit(['nav']);
+              window.AetherFetchLiveWeather?.(this.store.state.nav.lat, this.store.state.nav.lon);
             },
-            () => this.store.showToast('GPS permission denied — keeping tactical map sim', 'info')
+            () => this.store.showToast('Allow location permission to lock GPS', 'error'),
+            { enableHighAccuracy: true, timeout: 8000 }
           );
         });
         body.dataset.initialized = '1';
@@ -775,8 +795,8 @@ export class HudWidgetRenderer {
       case 'media': {
         if (!all && !changedKeys.includes('media')) return;
         const m = state.media;
-        const tr = m.playlist[m.trackIdx] || m.playlist[0];
-        if (badge) badge.textContent = m.playing ? 'PLAY' : 'PAUSE';
+        const tr = m.nativeTrack || m.playlist[m.trackIdx] || m.playlist[0];
+        if (badge) badge.textContent = m.nativeTrack ? 'PHONE' : (m.playing ? 'PLAY' : 'PAUSE');
         body.innerHTML = `
           <div class="media-deck">
             <div class="media-spectrum ${m.playing ? 'active' : ''}">
@@ -889,28 +909,43 @@ export class HudWidgetRenderer {
       case 'notifications': {
         if (!all && !changedKeys.includes('notifications')) return;
         const items = state.notifications.slice(0, w.config?.maxItems || 3);
-        if (badge) badge.textContent = String(state.notifications.length);
-        body.innerHTML = items.length
-          ? `<div class="notif-list">
-              ${items.map((n) => `
-                <div class="notif-card" data-nid="${escapeHtml(n.id)}">
-                  <div class="notif-top">
-                    <span>${escapeHtml(n.app)} · ${escapeHtml(n.title)}</span>
-                    <span>${escapeHtml(n.time)}</span>
-                  </div>
-                  <div class="notif-body">${escapeHtml(n.body)}</div>
-                  <button class="notif-dismiss" data-dismiss="${escapeHtml(n.id)}" title="Dismiss">✕</button>
-                </div>
-              `).join('')}
-            </div>`
-          : `<div style="opacity:0.6;font-size:10px;margin:auto;text-align:center">All clear · No alerts</div>`;
+        const needsNativePerm = state.isNativeAndroid && !state.notifAccessEnabled;
+        if (badge) badge.textContent = needsNativePerm ? 'SETUP' : (state.isNativeAndroid ? `LIVE · ${state.notifications.length}` : String(state.notifications.length));
 
-        body.querySelectorAll('[data-dismiss]').forEach((btn) => {
-          btn.addEventListener('click', (e) => {
+        if (needsNativePerm) {
+          body.innerHTML = `
+            <div style="margin:auto;text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;padding:4px">
+              <div style="font-size:9.5px;opacity:0.85">Grant Android Notification Access to stream real phone alerts</div>
+              <button type="button" class="hud-chip-btn" data-open-notif-perm="1">Enable Phone Notifications</button>
+            </div>
+          `;
+          body.querySelector('[data-open-notif-perm]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.store.dismissNotification(btn.dataset.dismiss);
+            window.AetherNative?.openNotificationSettings?.();
           });
-        });
+        } else {
+          body.innerHTML = items.length
+            ? `<div class="notif-list">
+                ${items.map((n) => `
+                  <div class="notif-card" data-nid="${escapeHtml(n.id)}">
+                    <div class="notif-top">
+                      <span>${escapeHtml(n.app)} · ${escapeHtml(n.title)}</span>
+                      <span>${escapeHtml(n.time)}</span>
+                    </div>
+                    <div class="notif-body">${escapeHtml(n.body)}</div>
+                    <button class="notif-dismiss" data-dismiss="${escapeHtml(n.id)}" title="Dismiss">✕</button>
+                  </div>
+                `).join('')}
+              </div>`
+            : `<div style="opacity:0.65;font-size:10px;margin:auto;text-align:center">${state.isNativeAndroid ? 'Phone linked · No active notifications' : 'All clear · No alerts'}</div>`;
+
+          body.querySelectorAll('[data-dismiss]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              this.store.dismissNotification(btn.dataset.dismiss);
+            });
+          });
+        }
         body.dataset.initialized = '1';
         break;
       }
@@ -1000,7 +1035,7 @@ export class HudWidgetRenderer {
               <button type="button" class="call-btn muted" data-call="mute">${c.muted ? 'Unmute' : 'Mute'}</button>
               <button type="button" class="call-btn decline" data-call="end">End Call</button>
             ` : `
-              <button type="button" class="call-btn accept" data-call="dial">Redial</button>
+              <button type="button" class="call-btn accept" data-call="dial">Dial</button>
               <button type="button" class="call-btn muted" data-call="sim">Test Ring</button>
             `}
           </div>
@@ -1010,7 +1045,8 @@ export class HudWidgetRenderer {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const act = btn.dataset.call;
-            if (act === 'accept' || act === 'dial') this.store.updateCall({ status: 'active', durationSec: 0 });
+            if (act === 'accept') this.store.updateCall({ status: 'active', durationSec: 0 });
+            if (act === 'dial') this.store.dialCurrentCall();
             if (act === 'decline' || act === 'end') this.store.updateCall({ status: 'ended' });
             if (act === 'mute') this.store.updateCall({ muted: !c.muted });
             if (act === 'sim') this.store.updateCall({ status: 'incoming', durationSec: 0 });
@@ -1025,9 +1061,9 @@ export class HudWidgetRenderer {
         const v = state.vision;
         if (badge) badge.textContent = v.neuralReady ? 'COCO-SSD' : 'EDGE-CV';
         body.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:9px;opacity:0.8">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:9px;opacity:0.82">
             <span>${escapeHtml(v.engineLoaded)}</span>
-            <button type="button" class="hud-chip-btn" data-vision-nn="1">${v.neuralReady ? 'Neural On' : v.neuralLoading ? 'Loading…' : 'Neural'}</button>
+            <button type="button" class="hud-chip-btn" data-vision-nn="1">${v.neuralReady ? 'Neural On' : v.neuralLoading ? 'Loading…' : 'Neural 80'}</button>
           </div>
           <div class="vision-list">
             ${v.detections.length
@@ -1037,11 +1073,11 @@ export class HudWidgetRenderer {
                     <span>${Math.round(d.confidence * 100)}% · ${d.distM}m</span>
                   </div>
                 `).join('')
-              : `<div style="opacity:0.65;font-size:9.5px;padding:4px 0">Scanning camera frame...</div>`
+              : `<div style="opacity:0.65;font-size:9.5px;padding:4px 0">Scanning live camera...</div>`
             }
           </div>
           <div style="display:flex;gap:4px">
-            <button type="button" class="hud-chip-btn" style="flex:1" data-vision-ask="1">Ask AI</button>
+            <button type="button" class="hud-chip-btn" style="flex:1" data-vision-ask="1">AI Vision</button>
             <button type="button" class="hud-chip-btn" data-vision-toggle="1">${v.scanning ? 'Pause' : 'Scan'}</button>
           </div>
         `;
@@ -1053,11 +1089,14 @@ export class HudWidgetRenderer {
         body.querySelector('[data-vision-toggle]')?.addEventListener('click', (e) => {
           e.stopPropagation();
           this.store.state.vision.scanning = !this.store.state.vision.scanning;
+          if (window.AetherNative?.setVisionEnabled) {
+            window.AetherNative.setVisionEnabled(this.store.state.vision.scanning);
+          }
           this.store.emit(['vision']);
         });
         body.querySelector('[data-vision-ask]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.aiEngine.ask('What do you see right now?');
+          this.aiEngine.ask('What am I looking at right now?');
         });
         body.querySelectorAll('[data-lock]').forEach((row) => {
           row.addEventListener('click', (e) => {
@@ -1076,7 +1115,8 @@ export class HudWidgetRenderer {
         const ai = state.ai;
         const aiStyle = w.config?.aiStyle && w.config.aiStyle !== 'inherit' ? w.config.aiStyle : resolvedStyle;
         const persona = state.preset.aiPersona || HUD_STYLES[aiStyle]?.aiPersona || 'AETHER AI';
-        if (badge) badge.textContent = ai.listening ? 'LISTEN' : ai.thinking ? 'SYNC' : (w.config?.provider || 'LOCAL').toUpperCase();
+        const activeProv = ai.provider && ai.provider !== 'local' ? ai.provider : (w.config?.provider || 'local');
+        if (badge) badge.textContent = ai.listening ? 'LISTEN' : ai.thinking ? 'THINK' : activeProv.toUpperCase();
 
         // Distinct visual core SVG per theme!
         let coreVisual = '';
@@ -1105,7 +1145,7 @@ export class HudWidgetRenderer {
             ${coreVisual}
             <div style="min-width:0;flex:1">
               <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em">${escapeHtml(persona)}</div>
-              <div style="font-size:9px;opacity:0.7">${ai.listening ? 'Listening...' : 'Voice & HUD Agent'}</div>
+              <div style="font-size:8.5px;opacity:0.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ai.listening ? 'Listening...' : escapeHtml(ai.statusText || 'Voice & HUD Agent')}</div>
             </div>
             <button type="button" class="hud-chip-btn" data-ai-voice="1" title="Voice Command">Mic</button>
           </div>

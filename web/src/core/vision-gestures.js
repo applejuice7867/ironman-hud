@@ -19,6 +19,26 @@ export class VisionGestureEngine {
     this.workCanvas.height = 54;
     this.workCtx = this.workCanvas.getContext('2d', { willReadFrequently: true });
 
+    // Live camera frame canvas fed by Native Android CardboardGLRenderer (~3Hz 192x108 FBO)
+    this.nativeFrameCanvas = document.createElement('canvas');
+    this.nativeFrameCanvas.width = 192;
+    this.nativeFrameCanvas.height = 108;
+    this.nativeFrameCtx = this.nativeFrameCanvas.getContext('2d');
+    this.nativeFrameImg = new Image();
+    this.hasNativeFrame = false;
+    this.latestNativeDataUrl = null;
+    this.nativeFrameImg.onload = () => {
+      this.nativeFrameCtx.drawImage(this.nativeFrameImg, 0, 0, 192, 108);
+      this.hasNativeFrame = true;
+      this._processSourceFrame(this.nativeFrameCanvas, performance.now());
+    };
+
+    // Snapshot encoder canvas for Multimodal Vision AI (Gemini / OpenAI Vision)
+    this.snapCanvas = document.createElement('canvas');
+    this.snapCanvas.width = 384;
+    this.snapCanvas.height = 216;
+    this.snapCtx = this.snapCanvas.getContext('2d');
+
     this.prevGray = null;
     this.cocoModel = null;
     this.lastVisionTs = 0;
@@ -29,6 +49,31 @@ export class VisionGestureEngine {
     this.running = false;
     this._raf = null;
     this._gestureBannerTimer = null;
+  }
+
+  ingestNativeFrame(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return;
+    this.latestNativeDataUrl = dataUrl;
+    this.nativeFrameImg.src = dataUrl;
+  }
+
+  captureSnapshotDataUrl() {
+    if (this.store.state.isNativeAndroid && this.latestNativeDataUrl) {
+      return this.latestNativeDataUrl;
+    }
+    const src = this.getSource?.();
+    if (!src) return null;
+    try {
+      if (src instanceof HTMLVideoElement && src.readyState >= 2 && src.videoWidth > 0) {
+        this.snapCtx.drawImage(src, 0, 0, this.snapCanvas.width, this.snapCanvas.height);
+        return this.snapCanvas.toDataURL('image/jpeg', 0.72);
+      }
+      if (src instanceof HTMLCanvasElement && src.width > 0) {
+        this.snapCtx.drawImage(src, 0, 0, this.snapCanvas.width, this.snapCanvas.height);
+        return this.snapCanvas.toDataURL('image/jpeg', 0.72);
+      }
+    } catch (_) {}
+    return null;
   }
 
   start() {
@@ -67,7 +112,7 @@ export class VisionGestureEngine {
         this.store.state.vision.neuralReady = true;
         this.store.state.vision.neuralLoading = false;
         this.store.state.vision.engineLoaded = 'TFJS COCO-SSD (80 classes)';
-        this.store.showToast('Neural Object Recognition (COCO-SSD) active!');
+        this.store.showToast('Neural Object Recognition (COCO-SSD 80 classes) active!');
         this.store.emit(['vision']);
         return true;
       }
@@ -76,7 +121,7 @@ export class VisionGestureEngine {
       console.warn('[AETHER Vision] Falling back to Local Edge-CV:', err);
       this.store.state.vision.neuralLoading = false;
       this.store.state.vision.engineLoaded = 'Local Edge-CV (<3ms offline)';
-      this.store.showToast('Offline/sandboxed: using fast Local Edge-CV engine', 'info');
+      this.store.showToast('Offline: using fast Local Edge-CV object scanner', 'info');
       this.store.emit(['vision']);
       return false;
     }
@@ -95,9 +140,18 @@ export class VisionGestureEngine {
   }
 
   tick(ts) {
+    if (this.store.state.isNativeAndroid) {
+      // On Native Android, frame analysis triggers directly inside nativeFrameImg.onload;
+      // keep stereo bounding box overlay crisp here!
+      this._drawVisionOverlay();
+      return;
+    }
     const source = this.getSource();
     if (!source) return;
+    this._processSourceFrame(source, ts);
+  }
 
+  _processSourceFrame(source, ts) {
     const w = this.workCanvas.width;
     const h = this.workCanvas.height;
 
@@ -119,17 +173,21 @@ export class VisionGestureEngine {
     if (!drew) return;
     const imgData = this.workCtx.getImageData(0, 0, w, h);
 
-    // 1. Run low-latency Optical-Flow Gesture Tracking at ~20Hz when live camera active
+    // 1. Run low-latency Optical-Flow Gesture Tracking when live camera active
     if (this.store.state.gesture.enabled && ts - this.lastGestureTs > 50) {
       this.lastGestureTs = ts;
       this._analyzeGestures(imgData, w, h, ts);
     }
 
-    // 2. Run Vision Recognition at ~4Hz (COCO-SSD) or ~8Hz (Local Edge-CV)
-    const visionInterval = this.cocoModel ? 240 : 140;
+    // 2. Run Vision Recognition (COCO-SSD 80-class Neural Net OR <2ms Local Edge-CV)
+    const visionInterval = this.cocoModel ? 280 : 160;
     if (this.store.state.vision.scanning && ts - this.lastVisionTs > visionInterval) {
       this.lastVisionTs = ts;
-      if (this.cocoModel && source instanceof HTMLVideoElement && source.readyState >= 2) {
+      const canRunNeural = this.cocoModel && (
+        (source instanceof HTMLVideoElement && source.readyState >= 2) ||
+        (source === this.nativeFrameCanvas && this.hasNativeFrame)
+      );
+      if (canRunNeural) {
         this._runNeuralVision(source);
       } else {
         this._runLocalEdgeVision(imgData, w, h);
@@ -140,13 +198,13 @@ export class VisionGestureEngine {
     this._drawVisionOverlay();
   }
 
-  async _runNeuralVision(videoEl) {
+  async _runNeuralVision(mediaEl) {
     if (this._neuralBusy) return;
     this._neuralBusy = true;
     try {
-      const preds = await this.cocoModel.detect(videoEl, 6, 0.42);
-      const vw = videoEl.videoWidth || 1280;
-      const vh = videoEl.videoHeight || 720;
+      const preds = await this.cocoModel.detect(mediaEl, 6, 0.42);
+      const vw = mediaEl.videoWidth || mediaEl.width || 192;
+      const vh = mediaEl.videoHeight || mediaEl.height || 108;
       const detections = preds.map((p, idx) => {
         const [bx, by, bw, bh] = p.bbox;
         const normH = bh / vh;
@@ -160,7 +218,7 @@ export class VisionGestureEngine {
           w: bw / vw,
           h: bh / vh,
           distM: estDist,
-          color: idx === 0 ? '#38e8ff' : '#ffb347'
+          color: idx === 0 ? '#38f2ff' : '#ffaa2c'
         };
       });
       this.store.state.vision.detections = detections;
