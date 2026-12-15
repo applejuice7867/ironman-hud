@@ -1,7 +1,7 @@
 /**
  * AETHER HUD — Reactive State Store
- * Manages presets, widgets, undo/redo, live comms/battery/vision/AI state,
- * device auto-detection (Desktop -> Customizer Studio, Mobile -> Cardboard VR),
+ * Manages presets, custom themes, widgets, undo/redo, live comms/nav/vitals/weather/media/vision/AI state,
+ * device auto-detection (Desktop -> Studio, Phone/Android -> Simplified Home Screen -> Cardboard VR),
  * and Native Android Bridge synchronization.
  */
 
@@ -11,20 +11,31 @@ import {
   WIDGET_CATALOG,
   clonePreset,
   decodePresetFromText,
-  encodePresetToText
+  encodePresetToText,
+  ipdMmToOffset,
+  ipdOffsetToMm,
+  normalizePresetObject
 } from './presets.js';
 
-const STORAGE_KEY = 'aether_hud_state_v1';
+const STORAGE_KEY = 'aether_hud_state_v2';
+const CUSTOM_THEMES_KEY = 'aether_hud_custom_themes_v1';
 const API_KEY_STORAGE = 'aether_hud_ai_key_v1';
 
 export function detectIsMobileDevice() {
   const params = new URLSearchParams(window.location.search);
-  if (params.get('mode') === 'vr' || params.get('native') === '1') return true;
+  if (params.get('mode') === 'vr' || params.get('mode') === 'home' || params.get('native') === '1') return true;
   if (params.get('mode') === 'studio') return false;
   if (window.AetherNative) return true;
   const uaMobile = /Android|iPhone|iPad|iPod|Mobile|Cardboard|VR/i.test(navigator.userAgent);
   const narrowTouch = navigator.maxTouchPoints > 0 && Math.min(window.innerWidth, window.innerHeight) < 768;
   return uaMobile || narrowTouch;
+}
+
+export function detectInitialMode(isMobile) {
+  const params = new URLSearchParams(window.location.search);
+  const explicit = params.get('mode');
+  if (explicit === 'vr' || explicit === 'home' || explicit === 'studio') return explicit;
+  return isMobile ? 'home' : 'studio';
 }
 
 export class HudStore {
@@ -34,6 +45,7 @@ export class HudStore {
     this.future = [];
 
     const isMobile = detectIsMobileDevice();
+    const initialMode = detectInitialMode(isMobile);
     let initialPreset = clonePreset('ironman');
     let importedFromHash = false;
 
@@ -66,28 +78,41 @@ export class HudStore {
         if (saved) {
           const parsed = JSON.parse(saved);
           if (parsed && Array.isArray(parsed.widgets)) {
-            initialPreset = parsed;
+            initialPreset = normalizePresetObject(parsed);
           }
         }
       } catch (_) {}
     }
 
+    // Load user custom themes
+    let customThemes = [];
+    try {
+      const savedThemes = localStorage.getItem(CUSTOM_THEMES_KEY);
+      if (savedThemes) {
+        const parsed = JSON.parse(savedThemes);
+        if (Array.isArray(parsed)) customThemes = parsed;
+      }
+    } catch (_) {}
+
     this.state = {
-      // App mode: 'studio' (Desktop Customizer) or 'vr' (Mobile Google Cardboard Passthrough)
-      mode: isMobile ? 'vr' : 'studio',
+      // App mode: 'studio' (Desktop Studio) | 'home' (Simplified Phone Home) | 'vr' (Cardboard VR)
+      mode: initialMode,
       isMobileDevice: isMobile,
       isNativeAndroid: Boolean(window.AetherNative),
 
-      // Studio preview mode: 'single' | 'cardboard'
-      studioPreview: 'single',
+      // Studio preview options
+      studioPreview: 'single', // 'single' | 'cardboard'
       snapToGrid: true,
       showGridGuides: false,
+      showFovGuides: false,
+      tiltPreview: true,
       hudHiddenByGesture: false,
       selectedWidgetId: initialPreset.widgets[0]?.id || null,
       focusedWidgetIndex: 0,
 
-      // Active customizable HUD preset
+      // Active customizable HUD preset + saved custom themes
       preset: initialPreset,
+      customThemes,
 
       // Camera & passthrough runtime state
       camera: {
@@ -96,7 +121,7 @@ export class HudStore {
         devices: [],
         selectedDeviceId: '',
         facingMode: 'environment',
-        label: 'Synthetic AR Room (Click Enable Camera)',
+        label: 'Synthetic AR Room',
         error: null,
         width: 1280,
         height: 720
@@ -105,26 +130,86 @@ export class HudStore {
       // Measured latency & frame performance
       telemetry: {
         fps: 60,
-        renderMs: 2.4,
-        passthroughLatencyMs: isMobile && window.AetherNative ? 22 : 48,
+        renderMs: 2.1,
+        passthroughLatencyMs: isMobile && window.AetherNative ? 22 : 46,
         captureDeltaMs: 16.6,
-        pipeline: window.AetherNative ? 'Native Camera2 + OES GLES3' : 'WebGL2 RVFC Desynchronized',
-        gyro: { alpha: 0, beta: 0, gamma: 0, active: false }
+        pipeline: window.AetherNative ? 'Native Camera2 + GLES2 OES' : 'WebGL2 RVFC Desynchronized',
+        gyro: { alpha: 38, beta: 45, gamma: 0, active: false }
       },
 
       // Live battery state
       battery: {
-        level: 86,
+        level: 88,
         charging: false,
-        dischargingTimeMin: 214,
+        dischargingTimeMin: 228,
         realApiAvailable: false,
         simulatedOverride: false
+      },
+
+      // Live Navigation & Tactical Map state
+      nav: {
+        heading: 38,
+        speedKmh: 4.8,
+        altitudeM: 42,
+        lat: 22.3193,
+        lon: 114.1694,
+        gpsActive: false,
+        posX: 0.48,
+        posY: 0.56,
+        activeWaypointIdx: 0,
+        waypoints: [
+          { id: 'wp1', name: 'ALPHA BASE', bearing: 42, distM: 185, x: 0.72, y: 0.24 },
+          { id: 'wp2', name: 'LAB SECTOR', bearing: 128, distM: 340, x: 0.80, y: 0.74 },
+          { id: 'wp3', name: 'DROP ZONE', bearing: 304, distM: 210, x: 0.22, y: 0.30 }
+        ]
+      },
+
+      // Live Biometrics & Suit Vitals state
+      vitals: {
+        bpm: 72,
+        spo2: 99,
+        steps: 4280,
+        coreTempC: 36.7,
+        suitIntegrity: 98,
+        ecgOffset: 0
+      },
+
+      // Live Atmosphere & Weather state
+      weather: {
+        tempC: 23,
+        condition: 'Clear Sky',
+        icon: 'sun',
+        windKmh: 11,
+        windDir: 'NE',
+        humidity: 54,
+        uv: 4,
+        pressureHpa: 1014,
+        location: 'LOCAL SECTOR'
+      },
+
+      // Live Chrono & Mission Timer
+      chrono: {
+        running: false,
+        elapsedSec: 0
+      },
+
+      // Live Spatial Audio Deck
+      media: {
+        playing: true,
+        trackIdx: 0,
+        progress: 0.38,
+        volume: 74,
+        playlist: [
+          { title: 'Arc Reactor Pulse', artist: 'Stark Workshop Synth', dur: 214 },
+          { title: 'MJOLNIR Recon Mix', artist: 'UNSC Orbital Ambient', dur: 248 },
+          { title: 'Night Horizon Drift', artist: 'Aether Spatial Audio', dur: 196 }
+        ]
       },
 
       // Live notifications
       notifications: [
         { id: 'n1', app: 'MESSAGES', title: 'Alex Chen', body: 'Meet at the lab in 10? Bring the Cardboard rig.', time: 'Now', priority: 'high' },
-        { id: 'n2', app: 'CALENDAR', title: 'Optics Sync', body: 'Stereo calibration review · 4:00 PM', time: '4m', priority: 'normal' },
+        { id: 'n2', app: 'CALENDAR', title: 'Optics Sync', body: 'Stereo IPD calibration review · 4:00 PM', time: '4m', priority: 'normal' },
         { id: 'n3', app: 'SYSTEM', title: 'AETHER Link', body: 'Preset codec AETHER1 ready for paste-sync.', time: '12m', priority: 'low' }
       ],
 
@@ -136,9 +221,9 @@ export class HudStore {
             name: 'Alex Chen',
             status: 'Online',
             items: [
-              { from: 'them', text: 'Did you get passthrough under 50ms?', time: '15:02' },
-              { from: 'me', text: 'WebGL2 RVFC hits ~46ms; Native Android Camera2 OES is ~22ms!', time: '15:04' },
-              { from: 'them', text: 'Send me your Iron Man HUD preset code!', time: '15:08' }
+              { from: 'them', text: 'Did you test the curved 3D HUD with IPD sync?', time: '15:02' },
+              { from: 'me', text: 'Yes! Adjusting IPD shifts camera + HUD + vision boxes together.', time: '15:04' },
+              { from: 'them', text: 'Send me your custom theme code!', time: '15:08' }
             ]
           },
           maya: {
@@ -146,8 +231,8 @@ export class HudStore {
             name: 'Maya Patel',
             status: 'Active 3m ago',
             items: [
-              { from: 'them', text: 'The Liquid Glass widgets look crisp over camera feed.', time: '14:40' },
-              { from: 'me', text: 'Pasting the updated Halo visor layout now.', time: '14:44' }
+              { from: 'them', text: 'The new Halo MJOLNIR visor looks completely distinct now.', time: '14:40' },
+              { from: 'me', text: 'Wait till you see the tactical mini-map and compass ribbon.', time: '14:44' }
             ]
           }
         },
@@ -171,8 +256,8 @@ export class HudStore {
         neuralReady: false,
         neuralLoading: false,
         detections: [
-          { id: 'd1', label: 'WORKSTATION', confidence: 0.94, x: 0.22, y: 0.34, w: 0.26, h: 0.28, distM: 1.4, color: '#38e8ff' },
-          { id: 'd2', label: 'COFFEE MUG', confidence: 0.87, x: 0.62, y: 0.56, w: 0.14, h: 0.18, distM: 0.8, color: '#ffb347' }
+          { id: 'd1', label: 'WORKSTATION', confidence: 0.94, x: 0.22, y: 0.34, w: 0.26, h: 0.28, distM: 1.4, color: '#38f2ff' },
+          { id: 'd2', label: 'COFFEE MUG', confidence: 0.87, x: 0.62, y: 0.56, w: 0.14, h: 0.18, distM: 0.8, color: '#ffaa2c' }
         ],
         lockedTarget: null,
         sceneSummary: 'Indoor workspace · Balanced daylight · 2 salient targets'
@@ -186,7 +271,7 @@ export class HudStore {
         messages: [
           {
             role: 'assistant',
-            text: 'All HUD subsystems online. Try saying "Switch to Halo", "What do you see?", "Read battery", or "Switch style to Liquid Glass".',
+            text: 'Visor online. Try "Switch to Halo", "Add map", or "Set IPD 68".',
             time: 'Now'
           }
         ]
@@ -202,7 +287,7 @@ export class HudStore {
         handX: 0.5,
         handY: 0.5,
         motionEnergy: 0,
-        mode: 'optical-flow' // 'optical-flow' | 'mediapipe'
+        mode: 'optical-flow'
       },
 
       // Toast feedback
@@ -227,6 +312,12 @@ export class HudStore {
       if (window.AetherNative?.savePreset) {
         window.AetherNative.savePreset(encodePresetToText(this.state.preset));
       }
+    } catch (_) {}
+  }
+
+  persistCustomThemes() {
+    try {
+      localStorage.setItem(CUSTOM_THEMES_KEY, JSON.stringify(this.state.customThemes));
     } catch (_) {}
   }
 
@@ -274,11 +365,113 @@ export class HudStore {
   loadBuiltinPreset(key) {
     if (!BUILTIN_PRESETS[key]) return;
     this.pushHistory();
-    this.state.preset = clonePreset(key);
-    this.state.selectedWidgetId = this.state.preset.widgets[0]?.id || null;
+    // Preserve user's calibrated IPD & camera preferences across preset switches!
+    const prevIpdMm = this.state.preset.optics?.ipdMm ?? 64;
+    const prevIpdOffset = ipdMmToOffset(prevIpdMm);
+    const prevRes = this.state.preset.optics?.resolution ?? '720p';
+    const prevFps = this.state.preset.optics?.targetFps ?? 60;
+
+    const next = clonePreset(key);
+    next.optics.ipdMm = prevIpdMm;
+    next.optics.ipdOffset = prevIpdOffset;
+    next.optics.resolution = prevRes;
+    next.optics.targetFps = prevFps;
+
+    this.state.preset = next;
+    this.state.selectedWidgetId = next.widgets[0]?.id || null;
     this.persistPreset();
-    this.showToast(`Loaded preset: ${this.state.preset.name}`);
-    this.emit(['preset', 'selection']);
+    this.showToast(`Loaded ${next.name}`);
+    this.emit(['preset', 'selection', 'optics']);
+  }
+
+  saveCustomTheme(themeData) {
+    const id = themeData.id || `ct-${Date.now().toString(36)}`;
+    const entry = {
+      id,
+      name: String(themeData.name || 'My Custom Theme').trim().slice(0, 36),
+      baseStyle: HUD_STYLES[themeData.baseStyle] ? themeData.baseStyle : this.state.preset.theme,
+      accent: themeData.accent || this.state.preset.accent,
+      secondary: themeData.secondary || this.state.preset.secondary,
+      surfaceTint: themeData.surfaceTint || this.state.preset.surfaceTint || '#081520',
+      surfaceOpacity: Number(themeData.surfaceOpacity ?? this.state.preset.surfaceOpacity ?? 0.2),
+      frameStyle: themeData.frameStyle || this.state.preset.frameStyle || 'hologram',
+      fontId: themeData.fontId || this.state.preset.fontId || 'orbitron',
+      glowIntensity: Number(themeData.glowIntensity ?? this.state.preset.glowIntensity ?? 0.65),
+      visorOverlay: themeData.visorOverlay ?? this.state.preset.visorOverlay ?? 'none',
+      aiPersona: String(themeData.aiPersona || this.state.preset.aiPersona || 'AETHER').slice(0, 24)
+    };
+
+    const existingIdx = this.state.customThemes.findIndex((t) => t.id === id);
+    if (existingIdx >= 0) this.state.customThemes[existingIdx] = entry;
+    else this.state.customThemes.unshift(entry);
+
+    this.persistCustomThemes();
+    this.applyCustomTheme(entry.id);
+    return entry;
+  }
+
+  applyCustomTheme(themeId) {
+    const ct = this.state.customThemes.find((t) => t.id === themeId);
+    if (!ct) return;
+    this.pushHistory();
+    Object.assign(this.state.preset, {
+      name: ct.name,
+      theme: ct.baseStyle,
+      customThemeId: ct.id,
+      accent: ct.accent,
+      secondary: ct.secondary,
+      surfaceTint: ct.surfaceTint,
+      surfaceOpacity: ct.surfaceOpacity,
+      frameStyle: ct.frameStyle,
+      fontId: ct.fontId,
+      glowIntensity: ct.glowIntensity,
+      visorOverlay: ct.visorOverlay,
+      aiPersona: ct.aiPersona
+    });
+    // Reset widget overrides to inherit so custom theme applies cleanly
+    for (const w of this.state.preset.widgets) {
+      w.style = 'inherit';
+      w.frameStyle = w.type === 'reticle' || w.type === 'compass' ? 'floating' : 'auto';
+      w.accentColor = '';
+    }
+    this.persistPreset();
+    this.showToast(`Applied custom theme "${ct.name}"`);
+    this.emit(['preset', 'themes']);
+  }
+
+  applyPaletteTemplate(tpl) {
+    this.pushHistory();
+    Object.assign(this.state.preset, {
+      name: tpl.name,
+      theme: tpl.baseStyle,
+      customThemeId: '',
+      accent: tpl.accent,
+      secondary: tpl.secondary,
+      surfaceTint: tpl.surfaceTint,
+      surfaceOpacity: tpl.surfaceOpacity,
+      frameStyle: tpl.frameStyle,
+      fontId: tpl.fontId,
+      glowIntensity: tpl.glowIntensity,
+      visorOverlay: tpl.visorOverlay,
+      aiPersona: tpl.aiPersona
+    });
+    for (const w of this.state.preset.widgets) {
+      w.style = 'inherit';
+      w.accentColor = '';
+    }
+    this.persistPreset();
+    this.showToast(`Applied palette "${tpl.name}"`);
+    this.emit(['preset']);
+  }
+
+  deleteCustomTheme(themeId) {
+    this.state.customThemes = this.state.customThemes.filter((t) => t.id !== themeId);
+    if (this.state.preset.customThemeId === themeId) {
+      this.state.preset.customThemeId = '';
+    }
+    this.persistCustomThemes();
+    this.showToast('Deleted custom theme');
+    this.emit(['themes', 'preset']);
   }
 
   importPresetText(codeText) {
@@ -287,8 +480,9 @@ export class HudStore {
     this.state.preset = decoded;
     this.state.selectedWidgetId = decoded.widgets[0]?.id || null;
     this.persistPreset();
-    this.showToast(`Imported "${decoded.name}" (${decoded.widgets.length} widgets)`);
-    this.emit(['preset', 'selection']);
+    this.syncNativeOptics();
+    this.showToast(`Imported "${decoded.name}" (${decoded.widgets.length} modules)`);
+    this.emit(['preset', 'selection', 'optics']);
     return decoded;
   }
 
@@ -300,21 +494,42 @@ export class HudStore {
     this.pushHistory();
     Object.assign(this.state.preset, patch);
     if (patch.theme && HUD_STYLES[patch.theme] && !patch.keepColors) {
-      this.state.preset.accent = HUD_STYLES[patch.theme].accent;
-      this.state.preset.secondary = HUD_STYLES[patch.theme].secondary;
+      const def = HUD_STYLES[patch.theme];
+      this.state.preset.accent = def.accent;
+      this.state.preset.secondary = def.secondary;
+      this.state.preset.surfaceTint = def.surfaceTint;
+      this.state.preset.surfaceOpacity = def.surfaceOpacity;
+      this.state.preset.frameStyle = def.frameStyle;
+      this.state.preset.fontId = def.fontId;
+      this.state.preset.glowIntensity = def.glowIntensity;
+      this.state.preset.visorOverlay = def.visorOverlay;
+      this.state.preset.aiPersona = def.aiPersona;
+      this.state.preset.customThemeId = '';
     }
     this.persistPreset();
     this.emit(['preset']);
   }
 
-  updateOptics(patch) {
-    Object.assign(this.state.preset.optics, patch);
+  syncNativeOptics() {
     if (window.AetherNative?.updateOptics) {
       const o = this.state.preset.optics;
       try {
         window.AetherNative.updateOptics(o.k1, o.k2, o.ipdOffset, o.fovZoom, o.vignette);
       } catch (_) {}
     }
+  }
+
+  updateOptics(patch) {
+    const opt = this.state.preset.optics;
+    Object.assign(opt, patch);
+    if (patch.ipdMm != null) {
+      opt.ipdMm = Math.max(54, Math.min(76, Math.round(Number(patch.ipdMm) * 10) / 10));
+      opt.ipdOffset = ipdMmToOffset(opt.ipdMm);
+    } else if (patch.ipdOffset != null) {
+      opt.ipdOffset = Math.max(-35, Math.min(35, Math.round(Number(patch.ipdOffset))));
+      opt.ipdMm = ipdOffsetToMm(opt.ipdOffset);
+    }
+    this.syncNativeOptics();
     this.persistPreset();
     this.emit(['optics']);
   }
@@ -324,18 +539,23 @@ export class HudStore {
     if (!def) return null;
     this.pushHistory();
     const offset = (this.state.preset.widgets.length % 5) * 3;
+    const framelessTypes = ['reticle', 'compass', 'media', 'clock'];
     const widget = {
       id: `w-${type}-${Math.random().toString(36).slice(2, 7)}`,
       type: def.type,
       title: def.name,
-      x: Math.min(68, 34 + offset),
-      y: Math.min(68, 28 + offset),
+      x: type === 'compass' ? 28 : Math.min(68, 34 + offset),
+      y: type === 'compass' ? 6 : Math.min(68, 24 + offset),
       w: def.defaultW,
       h: def.defaultH,
-      z: 6,
+      z: type === 'reticle' ? 1 : 9,
+      yaw: 0,
+      pitch: 0,
       opacity: 0.95,
       scale: 1,
       style: 'inherit',
+      frameStyle: framelessTypes.includes(type) ? 'floating' : 'auto',
+      showHeader: !framelessTypes.includes(type),
       accentColor: '',
       visible: true,
       locked: false,
@@ -347,6 +567,16 @@ export class HudStore {
     this.showToast(`Added ${def.name}`);
     this.emit(['preset', 'selection']);
     return widget;
+  }
+
+  toggleWidgetType(type) {
+    const existing = this.state.preset.widgets.find((w) => w.type === type);
+    if (existing) {
+      this.updateWidget(existing.id, { visible: !existing.visible }, true);
+      this.showToast(`${existing.visible ? 'Enabled' : 'Hidden'} ${existing.title}`);
+    } else {
+      this.addWidget(type);
+    }
   }
 
   duplicateWidget(id) {
@@ -445,6 +675,36 @@ export class HudStore {
     this.emit(['call']);
   }
 
+  cycleWaypoint() {
+    const nav = this.state.nav;
+    nav.activeWaypointIdx = (nav.activeWaypointIdx + 1) % nav.waypoints.length;
+    this.emit(['nav']);
+  }
+
+  toggleMediaPlay() {
+    this.state.media.playing = !this.state.media.playing;
+    this.emit(['media']);
+  }
+
+  nextTrack(dir = 1) {
+    const m = this.state.media;
+    m.trackIdx = (m.trackIdx + dir + m.playlist.length) % m.playlist.length;
+    m.progress = 0;
+    m.playing = true;
+    this.emit(['media']);
+  }
+
+  toggleChrono() {
+    this.state.chrono.running = !this.state.chrono.running;
+    this.emit(['chrono']);
+  }
+
+  resetChrono() {
+    this.state.chrono.running = false;
+    this.state.chrono.elapsedSec = 0;
+    this.emit(['chrono']);
+  }
+
   showToast(message, tone = 'info') {
     clearTimeout(this._toastTimer);
     this.state.toast = { message, tone, ts: Date.now() };
@@ -452,6 +712,6 @@ export class HudStore {
     this._toastTimer = setTimeout(() => {
       this.state.toast = null;
       this.emit(['toast']);
-    }, 3200);
+    }, 3000);
   }
 }

@@ -133,18 +133,18 @@ export class HudAiEngine {
 
   _tryLocalHudCommand(raw) {
     const q = raw.toLowerCase();
-    const persona = HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER';
+    const persona = this.store.state.preset.aiPersona || HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER';
 
     // Preset / theme switches
-    if (q.includes('halo')) {
+    if (q.includes('halo') || q.includes('spartan') || q.includes('mjolnir')) {
       this.store.loadBuiltinPreset('halo');
-      return `${persona}: Reconfigured visor to Halo MJOLNIR Mk.VI tactical preset.`;
+      return `WEAPON // UNSC: MJOLNIR Mk.VI visor engaged. Shield arc, motion tracker & tac-map active.`;
     }
     if (q.includes('iron man') || q.includes('jarvis') || q.includes('mark')) {
       this.store.loadBuiltinPreset('ironman');
-      return `J.A.R.V.I.S.: Mark LXXXV holographic HUD engaged. All telemetry online.`;
+      return `J.A.R.V.I.S.: Mark LXXXV holographic projection online. Arc telemetry and biometrics active.`;
     }
-    if (q.includes('liquid glass') || q.includes('vision') && q.includes('style')) {
+    if (q.includes('liquid glass') || (q.includes('vision') && q.includes('style'))) {
       this.store.loadBuiltinPreset('liquidglass');
       return `${persona}: Switched to Liquid Glass refractive spatial interface.`;
     }
@@ -153,15 +153,47 @@ export class HudAiEngine {
       return `${persona}: Loaded Modern Aero Minimal HUD layout.`;
     }
 
+    // IPD command (e.g. "set ipd 68")
+    const ipdMatch = q.match(/ipd\s*(?:to\s*)?(\d{2}(?:\.\d)?)/);
+    if (ipdMatch) {
+      const mm = Math.max(54, Math.min(76, Number(ipdMatch[1])));
+      this.store.updateOptics({ ipdMm: mm });
+      return `${persona}: Calibrated Cardboard pupil distance (IPD) to ${mm}mm across camera & 3D HUD.`;
+    }
+
     // Add widgets
     if (q.startsWith('add ')) {
+      if (q.includes('map') || q.includes('nav')) {
+        this.store.addWidget('map');
+        return `${persona}: Added Tactical Mini-Map to your visor.`;
+      }
+      if (q.includes('compass') || q.includes('heading')) {
+        this.store.addWidget('compass');
+        return `${persona}: Added Horizon Compass Ribbon.`;
+      }
+      if (q.includes('vital') || q.includes('heart') || q.includes('bio') || q.includes('ecg')) {
+        this.store.addWidget('vitals');
+        return `${persona}: Added Biometrics & ECG monitor.`;
+      }
+      if (q.includes('weather') || q.includes('temp') || q.includes('wind')) {
+        this.store.addWidget('weather');
+        return `${persona}: Added Atmosphere & Weather telemetry.`;
+      }
+      if (q.includes('clock') || q.includes('timer') || q.includes('chrono') || q.includes('stopwatch')) {
+        this.store.addWidget('clock');
+        return `${persona}: Added Spatial Chrono & Mission Timer.`;
+      }
+      if (q.includes('music') || q.includes('media') || q.includes('audio')) {
+        this.store.addWidget('media');
+        return `${persona}: Added Spatial Audio Deck.`;
+      }
       if (q.includes('youtube') || q.includes('video')) {
         this.store.addWidget('youtube');
         return `${persona}: Added floating YouTube Player to your HUD.`;
       }
-      if (q.includes('battery')) {
+      if (q.includes('battery') || q.includes('shield')) {
         this.store.addWidget('battery');
-        return `${persona}: Added Battery Percentage indicator.`;
+        return `${persona}: Added Battery & Shield module.`;
       }
       if (q.includes('text') || q.includes('message') || q.includes('sms')) {
         this.store.addWidget('texting');
@@ -179,6 +211,21 @@ export class HudAiEngine {
         this.store.addWidget('vision');
         return `${persona}: Added Image Recognition scanner.`;
       }
+    }
+
+    // Weather / Navigation / Vitals readouts
+    if (q.includes('weather') || q.includes('temperature')) {
+      const w = this.store.state.weather;
+      return `${persona}: ${w.condition}, ${w.tempC}°C, wind ${w.windKmh} km/h ${w.windDir}, humidity ${w.humidity}%.`;
+    }
+    if (q.includes('heart') || q.includes('vitals') || q.includes('bpm')) {
+      const v = this.store.state.vitals;
+      return `${persona}: Heart rate ${v.bpm} BPM, SpO₂ ${v.spo2}%, suit integrity ${v.suitIntegrity}%.`;
+    }
+    if (q.includes('waypoint') || q.includes('heading') || q.includes('where')) {
+      const nav = this.store.state.nav;
+      const wp = nav.waypoints[nav.activeWaypointIdx];
+      return `${persona}: Heading ${Math.round(nav.heading)}°, altitude ${nav.altitudeM}m. Active waypoint: ${wp?.name || 'NONE'} (${wp?.distM || 0}m).`;
     }
 
     // Battery status
@@ -199,7 +246,7 @@ export class HudAiEngine {
     // Latency / camera
     if (q.includes('latency') || q.includes('fps') || q.includes('speed')) {
       const t = this.store.state.telemetry;
-      return `${persona}: Passthrough running at ${t.fps} FPS, estimated ${t.passthroughLatencyMs}ms (${t.pipeline}). For sub-30ms glass-to-glass latency, run the included Native Android Camera2 OpenGL app.`;
+      return `${persona}: Passthrough running at ${t.fps} FPS, estimated ${t.passthroughLatencyMs}ms (${t.pipeline}).`;
     }
 
     if (q.includes('switch camera') || q.includes('next camera')) {
@@ -240,22 +287,22 @@ export class HudAiEngine {
     if (q.includes('share') || q.includes('export') || q.includes('preset code')) {
       const code = this.store.exportPresetText();
       navigator.clipboard?.writeText(code).catch(() => {});
-      return `${persona}: Copied your AETHER1 share code (${code.length} chars) to clipboard! Anyone can paste it in Studio or Android Cardboard.`;
+      return `${persona}: Copied your AETHER1 share code (${code.length} chars) to clipboard!`;
     }
 
     return null;
   }
 
   _localGeneralAnswer(query) {
-    const persona = HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER';
+    const persona = this.store.state.preset.aiPersona || HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER';
     const q = query.toLowerCase();
     if (q.includes('time') || q.includes('date')) {
       return `${persona}: Local time is ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
     }
     if (q.includes('help') || q.includes('what can you do')) {
-      return `${persona}: Try "Switch to Halo", "Switch to Liquid Glass", "Add YouTube", "What do you see?", "Read battery", "Answer call", "Text Alex I'm on my way", or configure an OpenAI/Ollama key in the AI inspector for full LLM chat.`;
+      return `${persona}: Try "Switch to Halo", "Add map", "Add weather", "Add vitals", "Set IPD 68", "What do you see?", "Read battery", or connect an OpenAI/Ollama key in settings.`;
     }
-    return `${persona}: Processed "${query}". Local HUD command agent is active — add an OpenAI-compatible or local Ollama endpoint in the AI widget settings for open-ended cloud/vision LLM responses.`;
+    return `${persona}: Processed "${query}". Local HUD agent active — add an OpenAI or Ollama endpoint in AI settings for cloud LLM responses.`;
   }
 
   async _callExternalLlm(query, cfg, apiKey) {

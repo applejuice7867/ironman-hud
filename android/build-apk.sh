@@ -18,7 +18,7 @@ OBJ_DIR="$OUT_DIR/classes"
 DEX_DIR="$OUT_DIR/dex"
 APK_UNALIGNED="$OUT_DIR/aether-hud-unaligned.apk"
 APK_ALIGNED="$OUT_DIR/aether-hud-aligned.apk"
-APK_SIGNED="${1:-$OUT_DIR/aether-hud-v1.0.2.apk}"
+APK_SIGNED="${1:-$OUT_DIR/aether-hud-v1.1.0.apk}"
 
 # Keystore (defaults to ~/.android/aether-hud-release.jks so private keys stay outside git)
 KEYSTORE_PATH="${KEYSTORE_PATH:-$HOME/.android/aether-hud-release.jks}"
@@ -42,8 +42,8 @@ echo "[3/7] Linking resources, manifest, and assets..."
   --java "$GEN_DIR" \
   --min-sdk-version 29 \
   --target-sdk-version 35 \
-  --version-code 3 \
-  --version-name "1.0.2" \
+  --version-code 4 \
+  --version-name "1.1.0" \
   -o "$APK_UNALIGNED" \
   "$RES_DIR/resources.zip"
 
