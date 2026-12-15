@@ -3,6 +3,7 @@ package com.aetherhud.vr;
 import android.Manifest;
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
 import android.content.SharedPreferences;
@@ -10,19 +11,30 @@ import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.graphics.SurfaceTexture;
+import android.hardware.Sensor;
+import android.hardware.SensorEvent;
+import android.hardware.SensorEventListener;
+import android.hardware.SensorManager;
 import android.hardware.display.DisplayManager;
+import android.location.Location;
+import android.location.LocationListener;
+import android.location.LocationManager;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.opengl.GLSurfaceView;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.SystemClock;
 import android.provider.Settings;
 import android.view.Display;
+import android.view.KeyEvent;
 import android.view.Surface;
 import android.view.View;
 import android.view.WindowInsets;
 import android.view.WindowInsetsController;
 import android.view.WindowManager;
+import android.webkit.GeolocationPermissions;
 import android.webkit.JavascriptInterface;
 import android.webkit.PermissionRequest;
 import android.webkit.WebChromeClient;
@@ -36,11 +48,15 @@ import org.json.JSONObject;
 /**
  * AETHER HUD Native Android Cardboard VR Host Activity.
  *
- * Layer 0 (Bottom): GLSurfaceView rendering Camera2 -> SurfaceTexture -> GL_TEXTURE_EXTERNAL_OES
- *                   with automatic display-rotation compensation and Brown-Conrady stereo warp.
- * Layer 1 (Top):    Transparent hardware-accelerated WebView rendering customizable HUD widgets.
+ * Streams REAL phone data into the 3D HUD overlay:
+ *  - Camera2 -> GLES2 OES low-latency passthrough + ~3Hz 192x108 FBO live Vision/AI frame tap
+ *  - LocationManager GPS / Network coordinates, altitude, speed & bearing
+ *  - SensorManager 3D Rotation Vector (compass azimuth, pitch, roll) & hardware Step Counter
+ *  - NotificationListenerService active + live notifications, 2-way dismissal, media & incoming calls
+ *  - AudioManager hardware media playback control (Play/Pause/Next/Prev)
+ *  - Google Maps navigation intent, SMS & Phone Dialer integration, persistent AI API config
  */
-public class MainActivity extends Activity {
+public class MainActivity extends Activity implements SensorEventListener, LocationListener {
 
     private static final int REQ_PERMS = 1001;
 
@@ -50,9 +66,16 @@ public class MainActivity extends Activity {
     private Camera2LowLatencyController cameraController;
     private DisplayManager displayManager;
     private DisplayManager.DisplayListener displayListener;
+    private SensorManager sensorManager;
+    private LocationManager locationManager;
     private SurfaceTexture pendingSurfaceTexture;
     private SharedPreferences prefs;
     private boolean pageLoaded = false;
+
+    private final float[] rotMatrix = new float[9];
+    private final float[] orientAngles = new float[3];
+    private long lastSensorPushMs = 0L;
+    private int initialStepCount = -1;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -65,6 +88,9 @@ public class MainActivity extends Activity {
         requestHighestRefreshRate();
 
         prefs = getSharedPreferences("aether_hud_prefs", Context.MODE_PRIVATE);
+        sensorManager = (SensorManager) getSystemService(Context.SENSOR_SERVICE);
+        locationManager = (LocationManager) getSystemService(Context.LOCATION_SERVICE);
+
         cameraController = new Camera2LowLatencyController(this, new Camera2LowLatencyController.StatusCallback() {
             @Override
             public void onCameraOpened(String cameraId, String label, int sensorOrientation, boolean isFront, boolean realtimeClock, int targetFps) {
@@ -90,7 +116,7 @@ public class MainActivity extends Activity {
         FrameLayout root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
-        // Layer 0: Native OpenGL ES 2.0 Low-Latency Stereo Camera Passthrough (event-driven WHEN_DIRTY)
+        // Layer 0: Native OpenGL ES 2.0 Low-Latency Stereo Camera Passthrough
         glView = new GLSurfaceView(this);
         glView.setEGLContextClientVersion(2);
         glView.setEGLConfigChooser(8, 8, 8, 8, 0, 0);
@@ -115,10 +141,16 @@ public class MainActivity extends Activity {
         glRenderer.setOnFrameAvailableNotify(() -> {
             if (glView != null) glView.requestRender();
         });
+        glRenderer.setVisionFrameCallback(b64Jpeg -> runOnUiThread(() -> {
+            if (hudWebView != null && pageLoaded && b64Jpeg != null) {
+                String js = "window.AetherHudReceive && window.AetherHudReceive.onNativeVisionFrame("
+                    + JSONObject.quote("data:image/jpeg;base64," + b64Jpeg) + ");";
+                hudWebView.evaluateJavascript(js, null);
+            }
+        }));
         syncDisplayRotation();
 
         glView.setRenderer(glRenderer);
-        // CRITICAL for <50ms latency: draw immediately on camera frame arrival instead of waiting on continuous vsync polling!
         glView.setRenderMode(GLSurfaceView.RENDERMODE_WHEN_DIRTY);
         root.addView(
             glView,
@@ -137,6 +169,8 @@ public class MainActivity extends Activity {
             public void onPageFinished(WebView view, String url) {
                 pageLoaded = true;
                 notifyHudCamerasReady(cameraController.getActiveCameraId());
+                syncActiveNotificationsToHud();
+                pushLastKnownLocation();
             }
         });
         hudWebView.setWebChromeClient(new WebChromeClient() {
@@ -144,13 +178,21 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(PermissionRequest request) {
                 runOnUiThread(() -> request.grant(request.getResources()));
             }
+
+            @Override
+            public void onGeolocationPermissionsShowPrompt(String origin, GeolocationPermissions.Callback callback) {
+                callback.invoke(origin, true, false);
+            }
         });
 
         WebSettings settings = hudWebView.getSettings();
         settings.setJavaScriptEnabled(true);
         settings.setDomStorageEnabled(true);
+        settings.setGeolocationEnabled(true);
         settings.setMediaPlaybackRequiresUserGesture(false);
         settings.setAllowFileAccess(true);
+        settings.setAllowUniversalAccessFromFileURLs(true);
+        settings.setMixedContentMode(WebSettings.MIXED_CONTENT_COMPATIBILITY_MODE);
         settings.setCacheMode(WebSettings.LOAD_DEFAULT);
 
         hudWebView.addJavascriptInterface(new NativeHudBridge(), "AetherNative");
@@ -167,7 +209,6 @@ public class MainActivity extends Activity {
         setContentView(root);
         enableImmersiveFullscreen();
 
-        // Listen for ROTATION_90 <-> ROTATION_270 flips (inserting phone either way into Cardboard)
         displayManager = (DisplayManager) getSystemService(Context.DISPLAY_SERVICE);
         displayListener = new DisplayManager.DisplayListener() {
             @Override public void onDisplayAdded(int displayId) {}
@@ -180,21 +221,206 @@ public class MainActivity extends Activity {
             displayManager.registerDisplayListener(displayListener, null);
         }
 
-        HudNotificationListener.callback = (app, title, body) -> runOnUiThread(() -> {
+        HudNotificationListener.callback = new HudNotificationListener.NotificationCallback() {
+            @Override
+            public void onNotification(String key, String app, String title, String body, String time) {
+                runOnUiThread(() -> {
+                    if (hudWebView != null && pageLoaded) {
+                        String js = "window.AetherHudReceive && window.AetherHudReceive.pushNotification("
+                            + JSONObject.quote(app) + ","
+                            + JSONObject.quote(title) + ","
+                            + JSONObject.quote(body) + ","
+                            + JSONObject.quote(key) + ","
+                            + JSONObject.quote(time) + ");";
+                        hudWebView.evaluateJavascript(js, null);
+                    }
+                });
+            }
+
+            @Override
+            public void onNotificationRemoved(String key) {
+                runOnUiThread(() -> {
+                    if (hudWebView != null && pageLoaded) {
+                        String js = "window.AetherHudReceive && window.AetherHudReceive.removeNotification("
+                            + JSONObject.quote(key) + ");";
+                        hudWebView.evaluateJavascript(js, null);
+                    }
+                });
+            }
+
+            @Override
+            public void onMediaMetadata(String title, String artist) {
+                runOnUiThread(() -> {
+                    if (hudWebView != null && pageLoaded) {
+                        String js = "window.AetherHudReceive && window.AetherHudReceive.updateNativeMedia("
+                            + JSONObject.quote(title) + ","
+                            + JSONObject.quote(artist) + ");";
+                        hudWebView.evaluateJavascript(js, null);
+                    }
+                });
+            }
+
+            @Override
+            public void onIncomingCall(String caller) {
+                runOnUiThread(() -> {
+                    if (hudWebView != null && pageLoaded) {
+                        String js = "window.AetherHudReceive && window.AetherHudReceive.onNativeIncomingCall("
+                            + JSONObject.quote(caller) + ");";
+                        hudWebView.evaluateJavascript(js, null);
+                    }
+                });
+            }
+        };
+
+        requestRuntimePermissionsIfNeeded();
+    }
+
+    private void requestRuntimePermissionsIfNeeded() {
+        java.util.ArrayList<String> needed = new java.util.ArrayList<>();
+        if (checkSelfPermission(Manifest.permission.CAMERA) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.CAMERA);
+        }
+        if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.RECORD_AUDIO);
+        }
+        if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACCESS_FINE_LOCATION);
+            needed.add(Manifest.permission.ACCESS_COARSE_LOCATION);
+        }
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
+                && checkSelfPermission(Manifest.permission.ACTIVITY_RECOGNITION) != PackageManager.PERMISSION_GRANTED) {
+            needed.add(Manifest.permission.ACTIVITY_RECOGNITION);
+        }
+        if (!needed.isEmpty()) {
+            requestPermissions(needed.toArray(new String[0]), REQ_PERMS);
+        }
+    }
+
+    private boolean hasLocationPermission() {
+        return checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
+            || checkSelfPermission(Manifest.permission.ACCESS_COARSE_LOCATION) == PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void startRealSensorsAndGps() {
+        if (sensorManager != null) {
+            Sensor rot = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR);
+            if (rot != null) {
+                sensorManager.registerListener(this, rot, SensorManager.SENSOR_DELAY_UI);
+            }
+            Sensor steps = sensorManager.getDefaultSensor(Sensor.TYPE_STEP_COUNTER);
+            if (steps != null) {
+                sensorManager.registerListener(this, steps, SensorManager.SENSOR_DELAY_NORMAL);
+            }
+        }
+
+        if (locationManager != null && hasLocationPermission()) {
+            try {
+                if (locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)) {
+                    locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1500L, 1.0f, this);
+                }
+            } catch (Exception ignored) {}
+            try {
+                if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
+                    locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 3000L, 2.0f, this);
+                }
+            } catch (Exception ignored) {}
+            pushLastKnownLocation();
+        }
+    }
+
+    private void stopRealSensorsAndGps() {
+        if (sensorManager != null) {
+            sensorManager.unregisterListener(this);
+        }
+        if (locationManager != null) {
+            try {
+                locationManager.removeUpdates(this);
+            } catch (Exception ignored) {}
+        }
+    }
+
+    private void pushLastKnownLocation() {
+        if (locationManager == null || !hasLocationPermission()) return;
+        try {
+            Location loc = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER);
+            if (loc == null) loc = locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER);
+            if (loc != null) onLocationChanged(loc);
+        } catch (Exception ignored) {}
+    }
+
+    @Override
+    public void onLocationChanged(Location loc) {
+        if (loc == null || hudWebView == null || !pageLoaded) return;
+        final double lat = loc.getLatitude();
+        final double lon = loc.getLongitude();
+        final double alt = loc.hasAltitude() ? loc.getAltitude() : 0.0;
+        final double speedKmh = loc.hasSpeed() ? loc.getSpeed() * 3.6 : 0.0;
+        final double bearing = loc.hasBearing() ? loc.getBearing() : -1.0;
+        final double acc = loc.hasAccuracy() ? loc.getAccuracy() : 10.0;
+        runOnUiThread(() -> {
             if (hudWebView != null && pageLoaded) {
-                String js = "window.AetherHudReceive && window.AetherHudReceive.pushNotification("
-                    + JSONObject.quote(app) + ","
-                    + JSONObject.quote(title) + ","
-                    + JSONObject.quote(body) + ");";
+                String js = String.format(
+                    Locale.US,
+                    "window.AetherHudReceive && window.AetherHudReceive.updateNativeLocation(%.6f, %.6f, %.1f, %.1f, %.1f, %.1f);",
+                    lat, lon, alt, speedKmh, bearing, acc
+                );
                 hudWebView.evaluateJavascript(js, null);
             }
         });
+    }
 
-        if (!hasCameraPermission()) {
-            requestPermissions(
-                new String[]{Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO},
-                REQ_PERMS
+    @Override public void onStatusChanged(String provider, int status, Bundle extras) {}
+    @Override public void onProviderEnabled(String provider) {}
+    @Override public void onProviderDisabled(String provider) {}
+
+    @Override
+    public void onSensorChanged(SensorEvent event) {
+        if (event == null || event.sensor == null || hudWebView == null || !pageLoaded) return;
+        int type = event.sensor.getType();
+        if (type == Sensor.TYPE_ROTATION_VECTOR) {
+            long now = SystemClock.elapsedRealtime();
+            if (now - lastSensorPushMs < 45L) return; // ~22 Hz smooth compass & 3D parallax
+            lastSensorPushMs = now;
+            SensorManager.getRotationMatrixFromVector(rotMatrix, event.values);
+            SensorManager.getOrientation(rotMatrix, orientAngles);
+            float azimuth = (float) ((Math.toDegrees(orientAngles[0]) + 360.0) % 360.0);
+            float pitch = (float) Math.toDegrees(orientAngles[1]);
+            float roll = (float) Math.toDegrees(orientAngles[2]);
+            String js = String.format(
+                Locale.US,
+                "window.AetherHudReceive && window.AetherHudReceive.updateNativeSensors(%.1f, %.1f, %.1f);",
+                azimuth, pitch, roll
             );
+            hudWebView.evaluateJavascript(js, null);
+        } else if (type == Sensor.TYPE_STEP_COUNTER && event.values.length > 0) {
+            int total = Math.round(event.values[0]);
+            if (initialStepCount < 0) initialStepCount = total;
+            int sessionSteps = Math.max(0, total - initialStepCount);
+            String js = "window.AetherHudReceive && window.AetherHudReceive.updateNativeSteps(" + sessionSteps + ");";
+            hudWebView.evaluateJavascript(js, null);
+        }
+    }
+
+    @Override
+    public void onAccuracyChanged(Sensor sensor, int accuracy) {}
+
+    private void syncActiveNotificationsToHud() {
+        if (hudWebView == null || !pageLoaded) return;
+        boolean enabled = checkNotificationAccessEnabled();
+        String activeJson = enabled ? HudNotificationListener.getActiveNotificationsJson() : "[]";
+        String js = "window.AetherHudReceive && window.AetherHudReceive.syncNativeNotifications("
+            + (enabled ? "true" : "false") + "," + activeJson + ");";
+        hudWebView.evaluateJavascript(js, null);
+    }
+
+    private boolean checkNotificationAccessEnabled() {
+        try {
+            String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            if (flat == null || flat.isEmpty()) return false;
+            ComponentName cn = new ComponentName(this, HudNotificationListener.class);
+            return flat.contains(cn.flattenToString()) || flat.contains(getPackageName());
+        } catch (Exception e) {
+            return false;
         }
     }
 
@@ -292,10 +518,13 @@ public class MainActivity extends Activity {
     @Override
     public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults);
-        if (requestCode == REQ_PERMS && hasCameraPermission()) {
-            tryOpenCamera();
-        } else if (requestCode == REQ_PERMS) {
-            notifyHudStatus("Camera permission denied — grant in Android Settings", true);
+        if (requestCode == REQ_PERMS) {
+            if (hasCameraPermission()) {
+                tryOpenCamera();
+            } else {
+                notifyHudStatus("Camera permission denied — grant in Android Settings", true);
+            }
+            startRealSensorsAndGps();
         }
     }
 
@@ -306,10 +535,13 @@ public class MainActivity extends Activity {
         if (glView != null) glView.onResume();
         enableImmersiveFullscreen();
         tryOpenCamera();
+        startRealSensorsAndGps();
+        syncActiveNotificationsToHud();
     }
 
     @Override
     protected void onPause() {
+        stopRealSensorsAndGps();
         cameraController.stop();
         if (glView != null) glView.onPause();
         super.onPause();
@@ -334,6 +566,7 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        stopRealSensorsAndGps();
         HudNotificationListener.callback = null;
         if (displayManager != null && displayListener != null) {
             displayManager.unregisterDisplayListener(displayListener);
@@ -379,6 +612,98 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void setVisionEnabled(boolean enabled) {
+            if (glRenderer != null) {
+                glRenderer.visionCaptureEnabled = enabled;
+            }
+        }
+
+        @JavascriptInterface
+        public void requestVisionSnapshot() {
+            if (glRenderer != null) {
+                glRenderer.captureSingleSnapshotNow = true;
+                if (glView != null) glView.requestRender();
+            }
+        }
+
+        @JavascriptInterface
+        public boolean isNotificationAccessEnabled() {
+            return checkNotificationAccessEnabled();
+        }
+
+        @JavascriptInterface
+        public String getActiveNotificationsJson() {
+            return checkNotificationAccessEnabled() ? HudNotificationListener.getActiveNotificationsJson() : "[]";
+        }
+
+        @JavascriptInterface
+        public void dismissNativeNotification(String key) {
+            HudNotificationListener.dismissByKey(key);
+        }
+
+        @JavascriptInterface
+        public boolean hasLocationPermissionJs() {
+            return hasLocationPermission();
+        }
+
+        @JavascriptInterface
+        public void requestLocationNow() {
+            runOnUiThread(() -> {
+                if (!hasLocationPermission()) {
+                    requestRuntimePermissionsIfNeeded();
+                } else {
+                    startRealSensorsAndGps();
+                }
+            });
+        }
+
+        @JavascriptInterface
+        public void openGoogleMaps(String destinationOrCoords) {
+            runOnUiThread(() -> {
+                try {
+                    String q = destinationOrCoords != null ? destinationOrCoords.trim() : "";
+                    Uri uri = q.isEmpty()
+                        ? Uri.parse("geo:0,0?q=")
+                        : Uri.parse("google.navigation:q=" + Uri.encode(q));
+                    Intent intent = new Intent(Intent.ACTION_VIEW, uri);
+                    intent.setPackage("com.google.android.apps.maps");
+                    intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    if (intent.resolveActivity(getPackageManager()) != null) {
+                        startActivity(intent);
+                    } else {
+                        Intent webIntent = new Intent(Intent.ACTION_VIEW,
+                            Uri.parse("https://www.google.com/maps/search/?api=1&query=" + Uri.encode(q)));
+                        webIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                        startActivity(webIntent);
+                    }
+                } catch (Exception ignored) {}
+            });
+        }
+
+        @JavascriptInterface
+        public void mediaControl(String action) {
+            try {
+                AudioManager am = (AudioManager) getSystemService(Context.AUDIO_SERVICE);
+                if (am == null) return;
+                int keyCode = KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE;
+                if ("next".equals(action)) keyCode = KeyEvent.KEYCODE_MEDIA_NEXT;
+                else if ("prev".equals(action)) keyCode = KeyEvent.KEYCODE_MEDIA_PREVIOUS;
+                long now = SystemClock.uptimeMillis();
+                am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_DOWN, keyCode, 0));
+                am.dispatchMediaKeyEvent(new KeyEvent(now, now, KeyEvent.ACTION_UP, keyCode, 0));
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
+        public void dialPhone(String number) {
+            try {
+                Intent intent = new Intent(Intent.ACTION_DIAL, Uri.parse("tel:" + Uri.encode(number != null ? number : "")));
+                intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(intent);
+            } catch (Exception ignored) {}
+        }
+
+        @JavascriptInterface
         public String getBatteryJson() {
             try {
                 BatteryManager bm = (BatteryManager) getSystemService(Context.BATTERY_SERVICE);
@@ -401,6 +726,17 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String getSavedPreset() {
             String s = prefs.getString("saved_preset_code", "");
+            return s != null ? s : "";
+        }
+
+        @JavascriptInterface
+        public void saveAiConfig(String json) {
+            prefs.edit().putString("saved_ai_config", json).apply();
+        }
+
+        @JavascriptInterface
+        public String getAiConfig() {
+            String s = prefs.getString("saved_ai_config", "");
             return s != null ? s : "";
         }
 

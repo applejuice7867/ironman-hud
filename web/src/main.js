@@ -17,7 +17,7 @@ import {
   WIDGET_CATALOG
 } from './core/presets.js';
 import { HudStore } from './core/store.js';
-import { HudAiEngine } from './core/ai-engine.js';
+import { AI_PROVIDER_DEFAULTS, HudAiEngine } from './core/ai-engine.js';
 import { VisionGestureEngine } from './core/vision-gestures.js';
 import { PassthroughEngine } from './vr/passthrough.js';
 import { HudWidgetRenderer } from './widgets/renderer.js';
@@ -59,7 +59,8 @@ const visionGesture = new VisionGestureEngine(
   visionOverlayCanvas
 );
 const aiEngine = new HudAiEngine(store, {
-  switchNextCamera: () => passthrough.switchNextCamera()
+  switchNextCamera: () => passthrough.switchNextCamera(),
+  captureSnapshot: () => visionGesture.captureSnapshotDataUrl()
 });
 const widgetRenderer = new HudWidgetRenderer(store, eyeLeftEl, eyeRightEl, aiEngine, visionGesture, viewportStage);
 
@@ -67,7 +68,9 @@ let leftTab = 'widgets'; // 'widgets' | 'layers'
 let rightTab = 'widget'; // 'widget' | 'theme' | 'optics'
 let moduleSearchQuery = '';
 let homeCustomBuilderOpen = false;
+let homeAiSetupOpen = false;
 let vrIdleTimer = null;
+let lastWeatherFetchMs = 0;
 
 function esc(str) {
   return String(str ?? '')
@@ -102,8 +105,44 @@ const SVG_ICONS = {
 };
 
 // ============================================================================
-// REAL DEVICE SENSORS & LIVE DYNAMIC SIMULATION HEARTBEAT
+// REAL DEVICE SENSORS, LIVE OPEN-METEO WEATHER & DYNAMIC HEARTBEAT
 // ============================================================================
+
+const WMO_CODES = {
+  0: 'Clear Sky', 1: 'Mainly Clear', 2: 'Partly Cloudy', 3: 'Overcast',
+  45: 'Fog', 48: 'Rime Fog', 51: 'Light Drizzle', 53: 'Drizzle', 55: 'Heavy Drizzle',
+  61: 'Light Rain', 63: 'Rain', 65: 'Heavy Rain', 71: 'Light Snow', 73: 'Snow',
+  80: 'Rain Showers', 81: 'Heavy Showers', 95: 'Thunderstorm'
+};
+
+function degToWindCardinal(deg) {
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return dirs[Math.round((((deg || 0) % 360) + 360) % 360 / 45) % 8];
+}
+
+async function fetchLiveWeather(lat, lon) {
+  const now = Date.now();
+  if (now - lastWeatherFetchMs < 120000) return; // throttle to once every 2 minutes
+  lastWeatherFetchMs = now;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure`;
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    const cur = data?.current;
+    if (!cur) return;
+    const wx = store.state.weather;
+    wx.tempC = Math.round(cur.temperature_2m ?? wx.tempC);
+    wx.humidity = Math.round(cur.relative_humidity_2m ?? wx.humidity);
+    wx.windKmh = Math.round(cur.wind_speed_10m ?? wx.windKmh);
+    wx.windDir = degToWindCardinal(cur.wind_direction_10m);
+    wx.pressureHpa = Math.round(cur.surface_pressure ?? wx.pressureHpa);
+    wx.condition = WMO_CODES[cur.weather_code] || 'Local Weather';
+    wx.liveLoaded = true;
+    store.emit(['weather']);
+  } catch (_) {}
+}
+window.AetherFetchLiveWeather = fetchLiveWeather;
 
 async function initBatteryApi() {
   if (window.AetherNative?.getBatteryJson) {
@@ -154,7 +193,7 @@ function initGyroscope() {
       gamma: e.gamma || 0,
       active: true
     };
-    store.state.nav.heading = (360 - alpha) % 360;
+    store.state.nav.heading = e.webkitCompassHeading != null ? e.webkitCompassHeading : (360 - alpha) % 360;
     widgetRenderer.render(['telemetry', 'nav']);
   });
 }
@@ -181,9 +220,9 @@ setInterval(() => {
     changed.push('media');
   }
 
-  // Gentle realistic heading/vitals life when gyro isn't driving it
+  // Gentle heading drift ONLY when neither phone compass nor native sensor is active
   if (!s.telemetry.gyro.active) {
-    s.nav.heading = (s.nav.heading + 1.4) % 360;
+    s.nav.heading = (s.nav.heading + 1.2) % 360;
     changed.push('nav');
   }
 
@@ -196,10 +235,60 @@ setInterval(() => {
   }
 }, 1000);
 
-// Native Android Bridge Callbacks
+// Native Android Bridge Callbacks (Real Phone Notifications, GPS, Compass, Steps, Media, Calls & Live Camera Vision!)
 window.AetherHudReceive = {
-  pushNotification(app, title, body) {
-    store.pushNotification({ app, title, body, priority: 'high' });
+  syncNativeNotifications(enabled, items) {
+    store.syncNativeNotifications(enabled, items);
+  },
+  pushNotification(app, title, body, key, time) {
+    store.state.notifAccessEnabled = true;
+    store.pushNotification({ id: key, app, title, body, time: time || 'Now', priority: 'high' });
+  },
+  removeNotification(key) {
+    store.removeNotificationById(key);
+  },
+  updateNativeMedia(title, artist) {
+    store.state.media.nativeTrack = { title: title || 'Playing', artist: artist || 'Phone Audio' };
+    store.state.media.playing = true;
+    store.emit(['media']);
+  },
+  onNativeIncomingCall(caller) {
+    store.updateCall({ status: 'incoming', caller: caller || 'Incoming Call', durationSec: 0 });
+  },
+  updateNativeLocation(lat, lon, altM, speedKmh, bearing, acc) {
+    const nav = store.state.nav;
+    nav.lat = Number(lat);
+    nav.lon = Number(lon);
+    if (altM) nav.altitudeM = Math.round(altM);
+    nav.speedKmh = Number((speedKmh || 0).toFixed(1));
+    nav.accuracyM = Math.round(acc || 10);
+    nav.gpsActive = true;
+    nav.gpsStatus = `GPS ±${nav.accuracyM}m`;
+    if (bearing >= 0 && !store.state.telemetry.gyro.active) {
+      nav.heading = bearing;
+    }
+    store.emit(['nav']);
+    fetchLiveWeather(nav.lat, nav.lon);
+  },
+  updateNativeSensors(azimuth, pitch, roll) {
+    store.state.telemetry.gyro = {
+      alpha: azimuth,
+      beta: 45 + pitch,
+      gamma: roll,
+      active: true
+    };
+    store.state.nav.heading = azimuth;
+    if (store.state.mode !== 'home') {
+      widgetRenderer.render(['telemetry', 'nav']);
+    }
+  },
+  updateNativeSteps(steps) {
+    store.state.vitals.steps = Number(steps) || 0;
+    store.state.vitals.stepsReal = true;
+    store.emit(['vitals']);
+  },
+  onNativeVisionFrame(dataUrl) {
+    visionGesture.ingestNativeFrame(dataUrl);
   },
   updateNativeLatency(latencyMs, fps) {
     store.state.telemetry.passthroughLatencyMs = Math.round(latencyMs);
@@ -446,6 +535,59 @@ function renderPhoneHome() {
             }).join('')}
           </div>
         </div>
+
+        <!-- LIVE PHONE SERVICES & AI API KEY -->
+        <div class="home-card">
+          <div class="section-label">
+            <span>Live Phone Links &amp; AI Key</span>
+            <button type="button" class="btn btn-sm" id="home-toggle-ai-btn">${homeAiSetupOpen ? 'Hide AI' : 'AI API Key'}</button>
+          </div>
+          <div class="grid-3">
+            <button type="button" class="btn btn-sm ${s.notifAccessEnabled ? 'active-toggle' : ''}" id="home-btn-notifs" title="Stream real Android phone notifications">
+              ${s.notifAccessEnabled ? '✓ Notifs' : 'Enable Notifs'}
+            </button>
+            <button type="button" class="btn btn-sm ${s.nav.gpsActive ? 'active-toggle' : ''}" id="home-btn-gps" title="Lock live GPS for Map & Weather">
+              ${s.nav.gpsActive ? '✓ GPS Live' : 'Lock GPS'}
+            </button>
+            <button type="button" class="btn btn-sm ${s.vision.neuralReady ? 'active-toggle' : ''}" id="home-btn-neural" title="Load 80-class COCO-SSD Neural Object Detection">
+              ${s.vision.neuralReady ? '✓ Neural 80' : s.vision.neuralLoading ? 'Loading…' : 'Neural CV'}
+            </button>
+          </div>
+          <div style="font-size:11px;color:var(--studio-muted);display:flex;justify-content:space-between;align-items:center">
+            <span>AI: <strong style="color:var(--studio-text)">${esc(s.ai.statusText)}</strong></span>
+            ${s.ai.apiKey || s.ai.provider === 'ollama' ? '<button type="button" class="btn btn-sm" id="home-btn-test-ai">Test AI</button>' : ''}
+          </div>
+          ${homeAiSetupOpen ? `
+            <div class="home-custom-builder">
+              <div class="grid-2">
+                <div class="field-row">
+                  <label class="field-label">AI Provider</label>
+                  <select class="select" id="home-ai-prov">
+                    ${Object.entries(AI_PROVIDER_DEFAULTS).map(([k, v]) => `<option value="${k}" ${s.ai.provider === k ? 'selected' : ''}>${v.label}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label class="field-label">Model</label>
+                  <input class="input" id="home-ai-model" value="${esc(s.ai.model)}" placeholder="gemini-2.5-flash / gpt-4o-mini" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label class="field-label">API Key (stored locally on phone)</label>
+                <input class="input" type="password" id="home-ai-key" value="${esc(s.ai.apiKey)}" placeholder="AIza... (Gemini) or sk-... (OpenAI)" />
+              </div>
+              ${s.ai.provider === 'openrouter' || s.ai.provider === 'ollama' ? `
+                <div class="field-row">
+                  <label class="field-label">Endpoint URL</label>
+                  <input class="input" id="home-ai-ep" value="${esc(s.ai.apiEndpoint)}" placeholder="${AI_PROVIDER_DEFAULTS[s.ai.provider]?.endpoint || ''}" />
+                </div>
+              ` : ''}
+              <div class="grid-2">
+                <button type="button" class="btn btn-primary btn-sm" id="home-ai-save">Save Key</button>
+                <button type="button" class="btn btn-sm" id="home-ai-test-inline">Test Connection</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -513,6 +655,74 @@ function renderPhoneHome() {
       store.toggleWidgetType(btn.dataset.homeMod);
       renderPhoneHome();
     });
+  });
+
+  // Live phone links & AI key setup bindings
+  document.getElementById('home-btn-notifs')?.addEventListener('click', () => {
+    if (window.AetherNative?.openNotificationSettings) {
+      window.AetherNative.openNotificationSettings();
+    } else {
+      store.showToast('Install the Android APK to stream live phone notifications');
+    }
+  });
+  document.getElementById('home-btn-gps')?.addEventListener('click', () => {
+    if (window.AetherNative?.requestLocationNow) {
+      window.AetherNative.requestLocationNow();
+      store.showToast('Locking Android GPS for Map & Weather...');
+      return;
+    }
+    if (!navigator.geolocation) {
+      store.showToast('Geolocation unavailable in this browser', 'error');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        store.state.nav.lat = Number(pos.coords.latitude.toFixed(6));
+        store.state.nav.lon = Number(pos.coords.longitude.toFixed(6));
+        store.state.nav.altitudeM = Math.round(pos.coords.altitude || 42);
+        store.state.nav.gpsActive = true;
+        store.showToast(`GPS Locked (${store.state.nav.lat.toFixed(3)}, ${store.state.nav.lon.toFixed(3)})`);
+        fetchLiveWeather(store.state.nav.lat, store.state.nav.lon);
+        store.emit(['nav']);
+        renderPhoneHome();
+      },
+      () => store.showToast('Location permission denied', 'error'),
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  });
+  document.getElementById('home-btn-neural')?.addEventListener('click', async () => {
+    await visionGesture.enableNeuralModel();
+    renderPhoneHome();
+  });
+  document.getElementById('home-toggle-ai-btn')?.addEventListener('click', () => {
+    homeAiSetupOpen = !homeAiSetupOpen;
+    renderPhoneHome();
+  });
+  document.getElementById('home-ai-prov')?.addEventListener('change', (e) => {
+    const prov = e.target.value;
+    store.updateAiConfig({ provider: prov, model: AI_PROVIDER_DEFAULTS[prov]?.model || '' });
+    renderPhoneHome();
+  });
+  const saveHomeAi = () => {
+    const provider = document.getElementById('home-ai-prov')?.value || store.state.ai.provider;
+    const model = document.getElementById('home-ai-model')?.value || AI_PROVIDER_DEFAULTS[provider]?.model || '';
+    const apiKey = document.getElementById('home-ai-key')?.value || '';
+    const apiEndpoint = document.getElementById('home-ai-ep')?.value ?? store.state.ai.apiEndpoint;
+    store.updateAiConfig({ provider, model, apiKey, apiEndpoint });
+  };
+  document.getElementById('home-ai-save')?.addEventListener('click', () => {
+    saveHomeAi();
+    store.showToast(`Saved ${store.state.ai.provider.toUpperCase()} AI configuration`);
+    renderPhoneHome();
+  });
+  document.getElementById('home-ai-test-inline')?.addEventListener('click', async () => {
+    saveHomeAi();
+    await aiEngine.testConnection();
+    renderPhoneHome();
+  });
+  document.getElementById('home-btn-test-ai')?.addEventListener('click', async () => {
+    await aiEngine.testConnection();
+    renderPhoneHome();
   });
 }
 
@@ -1057,9 +1267,10 @@ function renderRightPanel() {
 function renderWidgetSpecificInspector(sel) {
   if (sel.type === 'ai') {
     const cfg = sel.config || {};
+    const ai = store.state.ai;
     return `
       <div class="inspector-card">
-        <div class="section-label"><span>AI Assistant Settings</span></div>
+        <div class="section-label"><span>AI API Key &amp; Provider</span><code>${esc(ai.provider.toUpperCase())}</code></div>
         <div class="field-row">
           <label class="field-label">AI Visual Core</label>
           <select class="select" id="ai-style-sel">
@@ -1073,18 +1284,30 @@ function renderWidgetSpecificInspector(sel) {
         <div class="field-row">
           <label class="field-label">Provider</label>
           <select class="select" id="ai-prov-sel">
-            <option value="local" ${cfg.provider === 'local' ? 'selected' : ''}>Built-in Local HUD Agent</option>
-            <option value="openai" ${cfg.provider === 'openai' ? 'selected' : ''}>OpenAI-Compatible API</option>
-            <option value="ollama" ${cfg.provider === 'ollama' ? 'selected' : ''}>Local Ollama Endpoint</option>
+            ${Object.entries(AI_PROVIDER_DEFAULTS).map(([k, v]) => `<option value="${k}" ${ai.provider === k ? 'selected' : ''}>${v.label}</option>`).join('')}
           </select>
         </div>
         <div class="field-row">
-          <label class="field-label">API Key (stored locally)</label>
-          <input class="input" type="password" id="ai-apikey" placeholder="sk-... (optional)" value="${esc(store.state.ai.apiKey)}" />
+          <label class="field-label">API Key (auto-detects Gemini / OpenAI)</label>
+          <input class="input" type="password" id="ai-apikey" placeholder="AIza... (Gemini) or sk-... (OpenAI)" value="${esc(ai.apiKey)}" />
+        </div>
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label">Model</label>
+            <input class="input" id="ai-model" value="${esc(ai.model)}" placeholder="gemini-2.5-flash" />
+          </div>
+          <div class="field-row">
+            <label class="field-label">Status</label>
+            <button type="button" class="btn btn-primary btn-sm" id="ai-test-btn" style="width:100%">Test API Key</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <label class="field-label">Custom Endpoint (optional)</label>
+          <input class="input" id="ai-endpoint" value="${esc(ai.apiEndpoint)}" placeholder="${AI_PROVIDER_DEFAULTS[ai.provider]?.endpoint || 'Default provider URL'}" />
         </div>
         <label class="switch-row">
-          <span>Speak Replies (TTS)</span>
-          <input type="checkbox" id="ai-autospeak" ${cfg.autoSpeak ? 'checked' : ''} />
+          <span>Speak Replies Aloud (TTS)</span>
+          <input type="checkbox" id="ai-autospeak" ${ai.autoSpeak || cfg.autoSpeak ? 'checked' : ''} />
         </label>
       </div>
     `;
@@ -1107,13 +1330,24 @@ function renderWidgetSpecificInspector(sel) {
     `;
   }
   if (sel.type === 'map') {
+    const mMode = sel.config?.mapMode || 'live';
     return `
       <div class="inspector-card">
-        <div class="section-label"><span>Tactical Map Options</span></div>
-        <label class="switch-row">
-          <span>Show Waypoint Route</span>
-          <input type="checkbox" id="map-route-chk" ${sel.config?.showRoute !== false ? 'checked' : ''} />
-        </label>
+        <div class="section-label"><span>GPS &amp; Google Maps</span></div>
+        <div class="field-row">
+          <label class="field-label">Map Renderer</label>
+          <select class="select" id="map-mode-sel">
+            <option value="live" ${mMode === 'live' ? 'selected' : ''}>Live GPS Dark Street Tiles + Heading</option>
+            <option value="gmaps" ${mMode === 'gmaps' ? 'selected' : ''}>Google Maps Live Embed</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label class="field-label">Google Maps Destination</label>
+          <div style="display:flex;gap:5px">
+            <input class="input" id="map-dest-input" value="${esc(store.state.nav.destination)}" placeholder="e.g. Coffee shop or address" />
+            <button type="button" class="btn btn-primary btn-sm" id="map-nav-go">Go</button>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -1184,11 +1418,34 @@ function bindWidgetInspectorEvents(sel) {
 
   // Type-specific
   document.getElementById('ai-style-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { aiStyle: e.target.value } }, true));
-  document.getElementById('ai-prov-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { provider: e.target.value } }, true));
-  document.getElementById('ai-apikey')?.addEventListener('change', (e) => store.setApiKey(e.target.value));
-  document.getElementById('ai-autospeak')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { autoSpeak: e.target.checked } }));
+  document.getElementById('ai-prov-sel')?.addEventListener('change', (e) => {
+    const prov = e.target.value;
+    store.updateAiConfig({ provider: prov, model: AI_PROVIDER_DEFAULTS[prov]?.model || '' });
+    renderRightPanel();
+  });
+  document.getElementById('ai-apikey')?.addEventListener('change', (e) => {
+    store.updateAiConfig({ apiKey: e.target.value });
+    renderRightPanel();
+  });
+  document.getElementById('ai-model')?.addEventListener('change', (e) => store.updateAiConfig({ model: e.target.value }));
+  document.getElementById('ai-endpoint')?.addEventListener('change', (e) => store.updateAiConfig({ apiEndpoint: e.target.value }));
+  document.getElementById('ai-autospeak')?.addEventListener('change', (e) => store.updateAiConfig({ autoSpeak: e.target.checked }));
+  document.getElementById('ai-test-btn')?.addEventListener('click', async () => {
+    const keyEl = document.getElementById('ai-apikey');
+    const modEl = document.getElementById('ai-model');
+    const epEl = document.getElementById('ai-endpoint');
+    if (keyEl) store.updateAiConfig({ apiKey: keyEl.value, model: modEl?.value || store.state.ai.model, apiEndpoint: epEl?.value || '' });
+    await aiEngine.testConnection();
+    renderRightPanel();
+  });
   document.getElementById('bat-var-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { styleVariant: e.target.value } }, true));
-  document.getElementById('map-route-chk')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { showRoute: e.target.checked } }));
+  document.getElementById('map-mode-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { mapMode: e.target.value } }, true));
+  document.getElementById('map-dest-input')?.addEventListener('change', (e) => { store.state.nav.destination = e.target.value; });
+  document.getElementById('map-nav-go')?.addEventListener('click', () => {
+    const val = document.getElementById('map-dest-input')?.value || '';
+    store.state.nav.destination = val;
+    store.openGoogleMaps(val);
+  });
   document.getElementById('yt-cfg-id')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { videoId: e.target.value } }, true));
   document.getElementById('note-head')?.addEventListener('input', (e) => store.updateWidget(sel.id, { config: { heading: e.target.value } }));
   document.getElementById('note-body')?.addEventListener('input', (e) => store.updateWidget(sel.id, { config: { body: e.target.value } }));
@@ -1523,7 +1780,18 @@ initGyroscope();
 passthrough.refreshCameras();
 if (!store.state.isNativeAndroid) {
   passthrough.start();
-  visionGesture.start();
+}
+// Run Vision & Object Recognition + stereo target-lock overlay on BOTH Web and Native Android!
+visionGesture.start();
+if (store.state.isNativeAndroid && window.AetherNative?.setVisionEnabled) {
+  try { window.AetherNative.setVisionEnabled(Boolean(store.state.vision.scanning)); } catch (_) {}
+}
+if (store.state.isNativeAndroid && window.AetherNative?.getActiveNotificationsJson) {
+  try {
+    const enabled = Boolean(window.AetherNative.isNotificationAccessEnabled?.());
+    const list = enabled ? JSON.parse(window.AetherNative.getActiveNotificationsJson()) : [];
+    store.syncNativeNotifications(enabled, list);
+  } catch (_) {}
 }
 syncShellState(['*']);
 store.syncNativeOptics();

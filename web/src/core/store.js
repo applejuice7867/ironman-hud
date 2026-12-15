@@ -20,6 +20,7 @@ import {
 const STORAGE_KEY = 'aether_hud_state_v2';
 const CUSTOM_THEMES_KEY = 'aether_hud_custom_themes_v1';
 const API_KEY_STORAGE = 'aether_hud_ai_key_v1';
+const AI_CONFIG_STORAGE = 'aether_hud_ai_cfg_v1';
 
 export function detectIsMobileDevice() {
   const params = new URLSearchParams(window.location.search);
@@ -149,11 +150,14 @@ export class HudStore {
       // Live Navigation & Tactical Map state
       nav: {
         heading: 38,
-        speedKmh: 4.8,
+        speedKmh: 0,
         altitudeM: 42,
         lat: 22.3193,
         lon: 114.1694,
+        accuracyM: 12,
         gpsActive: false,
+        gpsStatus: 'Awaiting GPS',
+        destination: '',
         posX: 0.48,
         posY: 0.56,
         activeWaypointIdx: 0,
@@ -168,7 +172,8 @@ export class HudStore {
       vitals: {
         bpm: 72,
         spo2: 99,
-        steps: 4280,
+        steps: 0,
+        stepsReal: false,
         coreTempC: 36.7,
         suitIntegrity: 98,
         ecgOffset: 0
@@ -184,7 +189,8 @@ export class HudStore {
         humidity: 54,
         uv: 4,
         pressureHpa: 1014,
-        location: 'LOCAL SECTOR'
+        location: 'LOCAL SECTOR',
+        liveLoaded: false
       },
 
       // Live Chrono & Mission Timer
@@ -199,6 +205,7 @@ export class HudStore {
         trackIdx: 0,
         progress: 0.38,
         volume: 74,
+        nativeTrack: null, // { title, artist } pushed from Android Media Notification
         playlist: [
           { title: 'Arc Reactor Pulse', artist: 'Stark Workshop Synth', dur: 214 },
           { title: 'MJOLNIR Recon Mix', artist: 'UNSC Orbital Ambient', dur: 248 },
@@ -206,12 +213,15 @@ export class HudStore {
         ]
       },
 
-      // Live notifications
-      notifications: [
-        { id: 'n1', app: 'MESSAGES', title: 'Alex Chen', body: 'Meet at the lab in 10? Bring the Cardboard rig.', time: 'Now', priority: 'high' },
-        { id: 'n2', app: 'CALENDAR', title: 'Optics Sync', body: 'Stereo IPD calibration review · 4:00 PM', time: '4m', priority: 'normal' },
-        { id: 'n3', app: 'SYSTEM', title: 'AETHER Link', body: 'Preset codec AETHER1 ready for paste-sync.', time: '12m', priority: 'low' }
-      ],
+      // Live notifications (on Native Android, replaced with real phone notifications once access granted)
+      notifAccessEnabled: Boolean(window.AetherNative?.isNotificationAccessEnabled?.()),
+      notifications: window.AetherNative
+        ? []
+        : [
+            { id: 'n1', app: 'MESSAGES', title: 'Alex Chen', body: 'Meet at the lab in 10? Bring the Cardboard rig.', time: 'Now', priority: 'high' },
+            { id: 'n2', app: 'CALENDAR', title: 'Optics Sync', body: 'Stereo IPD calibration review · 4:00 PM', time: '4m', priority: 'normal' },
+            { id: 'n3', app: 'SYSTEM', title: 'AETHER Link', body: 'Preset codec AETHER1 ready for paste-sync.', time: '12m', priority: 'low' }
+          ],
 
       // Live texting threads
       messages: {
@@ -255,27 +265,13 @@ export class HudStore {
         engineLoaded: 'Local Edge-CV (<3ms)',
         neuralReady: false,
         neuralLoading: false,
-        detections: [
-          { id: 'd1', label: 'WORKSTATION', confidence: 0.94, x: 0.22, y: 0.34, w: 0.26, h: 0.28, distM: 1.4, color: '#38f2ff' },
-          { id: 'd2', label: 'COFFEE MUG', confidence: 0.87, x: 0.62, y: 0.56, w: 0.14, h: 0.18, distM: 0.8, color: '#ffaa2c' }
-        ],
+        detections: [],
         lockedTarget: null,
-        sceneSummary: 'Indoor workspace · Balanced daylight · 2 salient targets'
+        sceneSummary: 'Initializing live optical scanner...'
       },
 
-      // Live AI assistant state
-      ai: {
-        thinking: false,
-        listening: false,
-        apiKey: localStorage.getItem(API_KEY_STORAGE) || '',
-        messages: [
-          {
-            role: 'assistant',
-            text: 'Visor online. Try "Switch to Halo", "Add map", or "Set IPD 68".',
-            time: 'Now'
-          }
-        ]
-      },
+      // Live AI assistant state (loaded from Android prefs / localStorage)
+      ai: this._loadInitialAiState(),
 
       // Live gesture state
       gesture: {
@@ -623,34 +619,119 @@ export class HudStore {
     this.emit(['preset']);
   }
 
-  setApiKey(key) {
-    this.state.ai.apiKey = key.trim();
+  _loadInitialAiState() {
+    let savedCfg = {};
     try {
-      if (key.trim()) localStorage.setItem(API_KEY_STORAGE, key.trim());
-      else localStorage.removeItem(API_KEY_STORAGE);
+      const nativeJson = window.AetherNative?.getAiConfig?.();
+      if (nativeJson && nativeJson.startsWith('{')) savedCfg = JSON.parse(nativeJson);
+      else {
+        const ls = localStorage.getItem(AI_CONFIG_STORAGE);
+        if (ls) savedCfg = JSON.parse(ls);
+      }
     } catch (_) {}
+    const legacyKey = (() => { try { return localStorage.getItem(API_KEY_STORAGE) || ''; } catch (_) { return ''; } })();
+    const apiKey = savedCfg.apiKey || legacyKey || '';
+    const provider = savedCfg.provider || (apiKey ? (apiKey.startsWith('AIza') ? 'gemini' : 'openai') : 'local');
+    return {
+      thinking: false,
+      listening: false,
+      provider,
+      apiKey,
+      model: savedCfg.model || (provider === 'gemini' ? 'gemini-2.5-flash' : provider === 'ollama' ? 'llama3.2' : 'gpt-4o-mini'),
+      apiEndpoint: savedCfg.apiEndpoint || '',
+      autoSpeak: Boolean(savedCfg.autoSpeak),
+      statusText: apiKey ? `${provider.toUpperCase()} Key Saved` : 'Local Agent (Add API Key for Cloud LLM)',
+      messages: [
+        {
+          role: 'assistant',
+          text: apiKey
+            ? `${provider.toUpperCase()} AI ready. Ask anything or say "What do you see?"`
+            : 'Visor online. Add a Gemini/OpenAI API key or say "Switch to Halo".',
+          time: 'Now'
+        }
+      ]
+    };
+  }
+
+  updateAiConfig(patch) {
+    const ai = this.state.ai;
+    Object.assign(ai, patch);
+    if (patch.apiKey !== undefined) {
+      ai.apiKey = String(patch.apiKey).trim();
+      // Auto-detect provider if user pastes a Gemini ("AIza...") or OpenAI ("sk-...") key while on 'local'
+      if (ai.provider === 'local' && ai.apiKey) {
+        if (ai.apiKey.startsWith('AIza')) {
+          ai.provider = 'gemini';
+          if (!ai.model || ai.model === 'gpt-4o-mini') ai.model = 'gemini-2.5-flash';
+        } else if (ai.apiKey.startsWith('sk-or-')) {
+          ai.provider = 'openrouter';
+          if (!ai.model) ai.model = 'openai/gpt-4o-mini';
+        } else if (ai.apiKey.startsWith('sk-')) {
+          ai.provider = 'openai';
+          if (!ai.model) ai.model = 'gpt-4o-mini';
+        }
+      }
+    }
+    const toPersist = {
+      provider: ai.provider,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      apiEndpoint: ai.apiEndpoint,
+      autoSpeak: ai.autoSpeak
+    };
+    try {
+      localStorage.setItem(AI_CONFIG_STORAGE, JSON.stringify(toPersist));
+      if (ai.apiKey) localStorage.setItem(API_KEY_STORAGE, ai.apiKey);
+      else localStorage.removeItem(API_KEY_STORAGE);
+      if (window.AetherNative?.saveAiConfig) {
+        window.AetherNative.saveAiConfig(JSON.stringify(toPersist));
+      }
+    } catch (_) {}
+    ai.statusText = ai.provider === 'local'
+      ? 'Local HUD Agent'
+      : (ai.apiKey || ai.provider === 'ollama' ? `${ai.provider.toUpperCase()} · ${ai.model}` : `${ai.provider.toUpperCase()} (Key Needed)`);
     this.emit(['ai']);
   }
 
+  setApiKey(key) {
+    this.updateAiConfig({ apiKey: key });
+  }
+
+  syncNativeNotifications(enabled, items = []) {
+    this.state.notifAccessEnabled = Boolean(enabled);
+    if (enabled && Array.isArray(items)) {
+      this.state.notifications = items.slice(0, 12);
+    }
+    this.emit(['notifications']);
+  }
+
   pushNotification(notif) {
+    const id = notif.id || `n-${Date.now()}`;
     const item = {
-      id: `n-${Date.now()}`,
+      id,
       app: notif.app || 'SYSTEM',
       title: notif.title || 'Alert',
       body: notif.body || '',
-      time: 'Now',
+      time: notif.time || 'Now',
       priority: notif.priority || 'normal'
     };
-    this.state.notifications.unshift(item);
-    if (this.state.notifications.length > 10) this.state.notifications.pop();
+    // Deduplicate if notification with same Android key updates
+    this.state.notifications = [item, ...this.state.notifications.filter((n) => n.id !== id)].slice(0, 12);
+    this.emit(['notifications']);
+  }
+
+  removeNotificationById(id) {
+    if (!id) return;
+    this.state.notifications = this.state.notifications.filter((n) => n.id !== id);
     this.emit(['notifications']);
   }
 
   dismissNotification(id) {
-    if (id) {
-      this.state.notifications = this.state.notifications.filter((n) => n.id !== id);
-    } else {
-      this.state.notifications.shift();
+    const targetId = id || this.state.notifications[0]?.id;
+    if (!targetId) return;
+    this.state.notifications = this.state.notifications.filter((n) => n.id !== targetId);
+    if (window.AetherNative?.dismissNativeNotification) {
+      try { window.AetherNative.dismissNativeNotification(targetId); } catch (_) {}
     }
     this.emit(['notifications']);
   }
@@ -675,18 +756,43 @@ export class HudStore {
     this.emit(['call']);
   }
 
+  dialCurrentCall() {
+    if (window.AetherNative?.dialPhone) {
+      try { window.AetherNative.dialPhone(this.state.call.number || ''); } catch (_) {}
+    }
+    this.updateCall({ status: 'active', durationSec: 0 });
+  }
+
   cycleWaypoint() {
     const nav = this.state.nav;
     nav.activeWaypointIdx = (nav.activeWaypointIdx + 1) % nav.waypoints.length;
     this.emit(['nav']);
   }
 
+  openGoogleMaps(query = '') {
+    const nav = this.state.nav;
+    const dest = query.trim() || nav.destination.trim() || `${nav.lat},${nav.lon}`;
+    if (window.AetherNative?.openGoogleMaps) {
+      try { window.AetherNative.openGoogleMaps(dest); return; } catch (_) {}
+    }
+    const url = query.trim() || nav.destination.trim()
+      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`
+      : `https://www.google.com/maps/@${nav.lat},${nav.lon},16z`;
+    window.open(url, '_blank', 'noopener');
+  }
+
   toggleMediaPlay() {
     this.state.media.playing = !this.state.media.playing;
+    if (window.AetherNative?.mediaControl) {
+      try { window.AetherNative.mediaControl('play_pause'); } catch (_) {}
+    }
     this.emit(['media']);
   }
 
   nextTrack(dir = 1) {
+    if (window.AetherNative?.mediaControl) {
+      try { window.AetherNative.mediaControl(dir >= 0 ? 'next' : 'prev'); } catch (_) {}
+    }
     const m = this.state.media;
     m.trackIdx = (m.trackIdx + dir + m.playlist.length) % m.playlist.length;
     m.progress = 0;

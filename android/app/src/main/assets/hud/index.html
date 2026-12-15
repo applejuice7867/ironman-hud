@@ -1972,22 +1972,72 @@ input[type='color'] {
   gap: 4px;
 }
 
-.hud-map-svg {
+.hud-map-viewport {
+  position: relative;
   flex: 1;
-  width: 100%;
-  min-height: 54px;
+  min-height: 58px;
   border-radius: 7px;
-  background: rgba(2, 8, 14, 0.45);
-  border: 1px solid color-mix(in srgb, var(--w-accent) 20%, transparent);
+  overflow: hidden;
+  background:
+    radial-gradient(circle at 50% 50%, color-mix(in srgb, var(--w-accent) 12%, transparent), rgba(3, 9, 15, 0.88)),
+    repeating-linear-gradient(0deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 22px),
+    repeating-linear-gradient(90deg, rgba(255, 255, 255, 0.04) 0 1px, transparent 1px 22px);
+  border: 1px solid color-mix(in srgb, var(--w-accent) 26%, transparent);
 }
 
-.style-halo .hud-map-svg {
-  background: rgba(11, 18, 12, 0.56);
+.hud-map-tiles-wrap {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 768px;
+  height: 768px;
+  pointer-events: none;
+}
+
+.hud-map-tiles-wrap img {
+  position: absolute;
+  width: 256px;
+  height: 256px;
+  display: block;
+  opacity: 0.86;
+  transition: opacity 0.25s ease;
+}
+
+.map-theme-ironman .hud-map-tiles-wrap {
+  filter: contrast(1.25) brightness(1.1) sepia(0.7) hue-rotate(152deg) saturate(2.1);
+}
+
+.map-theme-halo .hud-map-tiles-wrap {
+  filter: contrast(1.2) brightness(1.05) sepia(0.85) hue-rotate(14deg) saturate(1.4);
+}
+
+.map-theme-liquidglass .hud-map-tiles-wrap {
+  filter: contrast(1.1) brightness(1.12);
+}
+
+.hud-map-overlay-svg {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  pointer-events: none;
+  z-index: 2;
+}
+
+.hud-gmaps-iframe {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  border: none;
+  filter: invert(0.92) hue-rotate(180deg) contrast(1.05);
+}
+
+.style-halo .hud-map-viewport {
   border-radius: 2px;
 }
 
-.style-liquidglass .hud-map-svg {
-  background: rgba(255, 255, 255, 0.08);
+.style-liquidglass .hud-map-viewport {
   border-radius: 12px;
 }
 
@@ -3618,6 +3668,7 @@ function normalizePresetObject(obj) {
 const STORAGE_KEY = 'aether_hud_state_v2';
 const CUSTOM_THEMES_KEY = 'aether_hud_custom_themes_v1';
 const API_KEY_STORAGE = 'aether_hud_ai_key_v1';
+const AI_CONFIG_STORAGE = 'aether_hud_ai_cfg_v1';
 
 function detectIsMobileDevice() {
   const params = new URLSearchParams(window.location.search);
@@ -3747,11 +3798,14 @@ class HudStore {
       // Live Navigation & Tactical Map state
       nav: {
         heading: 38,
-        speedKmh: 4.8,
+        speedKmh: 0,
         altitudeM: 42,
         lat: 22.3193,
         lon: 114.1694,
+        accuracyM: 12,
         gpsActive: false,
+        gpsStatus: 'Awaiting GPS',
+        destination: '',
         posX: 0.48,
         posY: 0.56,
         activeWaypointIdx: 0,
@@ -3766,7 +3820,8 @@ class HudStore {
       vitals: {
         bpm: 72,
         spo2: 99,
-        steps: 4280,
+        steps: 0,
+        stepsReal: false,
         coreTempC: 36.7,
         suitIntegrity: 98,
         ecgOffset: 0
@@ -3782,7 +3837,8 @@ class HudStore {
         humidity: 54,
         uv: 4,
         pressureHpa: 1014,
-        location: 'LOCAL SECTOR'
+        location: 'LOCAL SECTOR',
+        liveLoaded: false
       },
 
       // Live Chrono & Mission Timer
@@ -3797,6 +3853,7 @@ class HudStore {
         trackIdx: 0,
         progress: 0.38,
         volume: 74,
+        nativeTrack: null, // { title, artist } pushed from Android Media Notification
         playlist: [
           { title: 'Arc Reactor Pulse', artist: 'Stark Workshop Synth', dur: 214 },
           { title: 'MJOLNIR Recon Mix', artist: 'UNSC Orbital Ambient', dur: 248 },
@@ -3804,12 +3861,15 @@ class HudStore {
         ]
       },
 
-      // Live notifications
-      notifications: [
-        { id: 'n1', app: 'MESSAGES', title: 'Alex Chen', body: 'Meet at the lab in 10? Bring the Cardboard rig.', time: 'Now', priority: 'high' },
-        { id: 'n2', app: 'CALENDAR', title: 'Optics Sync', body: 'Stereo IPD calibration review · 4:00 PM', time: '4m', priority: 'normal' },
-        { id: 'n3', app: 'SYSTEM', title: 'AETHER Link', body: 'Preset codec AETHER1 ready for paste-sync.', time: '12m', priority: 'low' }
-      ],
+      // Live notifications (on Native Android, replaced with real phone notifications once access granted)
+      notifAccessEnabled: Boolean(window.AetherNative?.isNotificationAccessEnabled?.()),
+      notifications: window.AetherNative
+        ? []
+        : [
+            { id: 'n1', app: 'MESSAGES', title: 'Alex Chen', body: 'Meet at the lab in 10? Bring the Cardboard rig.', time: 'Now', priority: 'high' },
+            { id: 'n2', app: 'CALENDAR', title: 'Optics Sync', body: 'Stereo IPD calibration review · 4:00 PM', time: '4m', priority: 'normal' },
+            { id: 'n3', app: 'SYSTEM', title: 'AETHER Link', body: 'Preset codec AETHER1 ready for paste-sync.', time: '12m', priority: 'low' }
+          ],
 
       // Live texting threads
       messages: {
@@ -3853,27 +3913,13 @@ class HudStore {
         engineLoaded: 'Local Edge-CV (<3ms)',
         neuralReady: false,
         neuralLoading: false,
-        detections: [
-          { id: 'd1', label: 'WORKSTATION', confidence: 0.94, x: 0.22, y: 0.34, w: 0.26, h: 0.28, distM: 1.4, color: '#38f2ff' },
-          { id: 'd2', label: 'COFFEE MUG', confidence: 0.87, x: 0.62, y: 0.56, w: 0.14, h: 0.18, distM: 0.8, color: '#ffaa2c' }
-        ],
+        detections: [],
         lockedTarget: null,
-        sceneSummary: 'Indoor workspace · Balanced daylight · 2 salient targets'
+        sceneSummary: 'Initializing live optical scanner...'
       },
 
-      // Live AI assistant state
-      ai: {
-        thinking: false,
-        listening: false,
-        apiKey: localStorage.getItem(API_KEY_STORAGE) || '',
-        messages: [
-          {
-            role: 'assistant',
-            text: 'Visor online. Try "Switch to Halo", "Add map", or "Set IPD 68".',
-            time: 'Now'
-          }
-        ]
-      },
+      // Live AI assistant state (loaded from Android prefs / localStorage)
+      ai: this._loadInitialAiState(),
 
       // Live gesture state
       gesture: {
@@ -4221,34 +4267,119 @@ class HudStore {
     this.emit(['preset']);
   }
 
-  setApiKey(key) {
-    this.state.ai.apiKey = key.trim();
+  _loadInitialAiState() {
+    let savedCfg = {};
     try {
-      if (key.trim()) localStorage.setItem(API_KEY_STORAGE, key.trim());
-      else localStorage.removeItem(API_KEY_STORAGE);
+      const nativeJson = window.AetherNative?.getAiConfig?.();
+      if (nativeJson && nativeJson.startsWith('{')) savedCfg = JSON.parse(nativeJson);
+      else {
+        const ls = localStorage.getItem(AI_CONFIG_STORAGE);
+        if (ls) savedCfg = JSON.parse(ls);
+      }
     } catch (_) {}
+    const legacyKey = (() => { try { return localStorage.getItem(API_KEY_STORAGE) || ''; } catch (_) { return ''; } })();
+    const apiKey = savedCfg.apiKey || legacyKey || '';
+    const provider = savedCfg.provider || (apiKey ? (apiKey.startsWith('AIza') ? 'gemini' : 'openai') : 'local');
+    return {
+      thinking: false,
+      listening: false,
+      provider,
+      apiKey,
+      model: savedCfg.model || (provider === 'gemini' ? 'gemini-2.5-flash' : provider === 'ollama' ? 'llama3.2' : 'gpt-4o-mini'),
+      apiEndpoint: savedCfg.apiEndpoint || '',
+      autoSpeak: Boolean(savedCfg.autoSpeak),
+      statusText: apiKey ? `${provider.toUpperCase()} Key Saved` : 'Local Agent (Add API Key for Cloud LLM)',
+      messages: [
+        {
+          role: 'assistant',
+          text: apiKey
+            ? `${provider.toUpperCase()} AI ready. Ask anything or say "What do you see?"`
+            : 'Visor online. Add a Gemini/OpenAI API key or say "Switch to Halo".',
+          time: 'Now'
+        }
+      ]
+    };
+  }
+
+  updateAiConfig(patch) {
+    const ai = this.state.ai;
+    Object.assign(ai, patch);
+    if (patch.apiKey !== undefined) {
+      ai.apiKey = String(patch.apiKey).trim();
+      // Auto-detect provider if user pastes a Gemini ("AIza...") or OpenAI ("sk-...") key while on 'local'
+      if (ai.provider === 'local' && ai.apiKey) {
+        if (ai.apiKey.startsWith('AIza')) {
+          ai.provider = 'gemini';
+          if (!ai.model || ai.model === 'gpt-4o-mini') ai.model = 'gemini-2.5-flash';
+        } else if (ai.apiKey.startsWith('sk-or-')) {
+          ai.provider = 'openrouter';
+          if (!ai.model) ai.model = 'openai/gpt-4o-mini';
+        } else if (ai.apiKey.startsWith('sk-')) {
+          ai.provider = 'openai';
+          if (!ai.model) ai.model = 'gpt-4o-mini';
+        }
+      }
+    }
+    const toPersist = {
+      provider: ai.provider,
+      apiKey: ai.apiKey,
+      model: ai.model,
+      apiEndpoint: ai.apiEndpoint,
+      autoSpeak: ai.autoSpeak
+    };
+    try {
+      localStorage.setItem(AI_CONFIG_STORAGE, JSON.stringify(toPersist));
+      if (ai.apiKey) localStorage.setItem(API_KEY_STORAGE, ai.apiKey);
+      else localStorage.removeItem(API_KEY_STORAGE);
+      if (window.AetherNative?.saveAiConfig) {
+        window.AetherNative.saveAiConfig(JSON.stringify(toPersist));
+      }
+    } catch (_) {}
+    ai.statusText = ai.provider === 'local'
+      ? 'Local HUD Agent'
+      : (ai.apiKey || ai.provider === 'ollama' ? `${ai.provider.toUpperCase()} · ${ai.model}` : `${ai.provider.toUpperCase()} (Key Needed)`);
     this.emit(['ai']);
   }
 
+  setApiKey(key) {
+    this.updateAiConfig({ apiKey: key });
+  }
+
+  syncNativeNotifications(enabled, items = []) {
+    this.state.notifAccessEnabled = Boolean(enabled);
+    if (enabled && Array.isArray(items)) {
+      this.state.notifications = items.slice(0, 12);
+    }
+    this.emit(['notifications']);
+  }
+
   pushNotification(notif) {
+    const id = notif.id || `n-${Date.now()}`;
     const item = {
-      id: `n-${Date.now()}`,
+      id,
       app: notif.app || 'SYSTEM',
       title: notif.title || 'Alert',
       body: notif.body || '',
-      time: 'Now',
+      time: notif.time || 'Now',
       priority: notif.priority || 'normal'
     };
-    this.state.notifications.unshift(item);
-    if (this.state.notifications.length > 10) this.state.notifications.pop();
+    // Deduplicate if notification with same Android key updates
+    this.state.notifications = [item, ...this.state.notifications.filter((n) => n.id !== id)].slice(0, 12);
+    this.emit(['notifications']);
+  }
+
+  removeNotificationById(id) {
+    if (!id) return;
+    this.state.notifications = this.state.notifications.filter((n) => n.id !== id);
     this.emit(['notifications']);
   }
 
   dismissNotification(id) {
-    if (id) {
-      this.state.notifications = this.state.notifications.filter((n) => n.id !== id);
-    } else {
-      this.state.notifications.shift();
+    const targetId = id || this.state.notifications[0]?.id;
+    if (!targetId) return;
+    this.state.notifications = this.state.notifications.filter((n) => n.id !== targetId);
+    if (window.AetherNative?.dismissNativeNotification) {
+      try { window.AetherNative.dismissNativeNotification(targetId); } catch (_) {}
     }
     this.emit(['notifications']);
   }
@@ -4273,18 +4404,43 @@ class HudStore {
     this.emit(['call']);
   }
 
+  dialCurrentCall() {
+    if (window.AetherNative?.dialPhone) {
+      try { window.AetherNative.dialPhone(this.state.call.number || ''); } catch (_) {}
+    }
+    this.updateCall({ status: 'active', durationSec: 0 });
+  }
+
   cycleWaypoint() {
     const nav = this.state.nav;
     nav.activeWaypointIdx = (nav.activeWaypointIdx + 1) % nav.waypoints.length;
     this.emit(['nav']);
   }
 
+  openGoogleMaps(query = '') {
+    const nav = this.state.nav;
+    const dest = query.trim() || nav.destination.trim() || `${nav.lat},${nav.lon}`;
+    if (window.AetherNative?.openGoogleMaps) {
+      try { window.AetherNative.openGoogleMaps(dest); return; } catch (_) {}
+    }
+    const url = query.trim() || nav.destination.trim()
+      ? `https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(dest)}`
+      : `https://www.google.com/maps/@${nav.lat},${nav.lon},16z`;
+    window.open(url, '_blank', 'noopener');
+  }
+
   toggleMediaPlay() {
     this.state.media.playing = !this.state.media.playing;
+    if (window.AetherNative?.mediaControl) {
+      try { window.AetherNative.mediaControl('play_pause'); } catch (_) {}
+    }
     this.emit(['media']);
   }
 
   nextTrack(dir = 1) {
+    if (window.AetherNative?.mediaControl) {
+      try { window.AetherNative.mediaControl(dir >= 0 ? 'next' : 'prev'); } catch (_) {}
+    }
     const m = this.state.media;
     m.trackIdx = (m.trackIdx + dir + m.playlist.length) % m.playlist.length;
     m.progress = 0;
@@ -4337,6 +4493,26 @@ class VisionGestureEngine {
     this.workCanvas.height = 54;
     this.workCtx = this.workCanvas.getContext('2d', { willReadFrequently: true });
 
+    // Live camera frame canvas fed by Native Android CardboardGLRenderer (~3Hz 192x108 FBO)
+    this.nativeFrameCanvas = document.createElement('canvas');
+    this.nativeFrameCanvas.width = 192;
+    this.nativeFrameCanvas.height = 108;
+    this.nativeFrameCtx = this.nativeFrameCanvas.getContext('2d');
+    this.nativeFrameImg = new Image();
+    this.hasNativeFrame = false;
+    this.latestNativeDataUrl = null;
+    this.nativeFrameImg.onload = () => {
+      this.nativeFrameCtx.drawImage(this.nativeFrameImg, 0, 0, 192, 108);
+      this.hasNativeFrame = true;
+      this._processSourceFrame(this.nativeFrameCanvas, performance.now());
+    };
+
+    // Snapshot encoder canvas for Multimodal Vision AI (Gemini / OpenAI Vision)
+    this.snapCanvas = document.createElement('canvas');
+    this.snapCanvas.width = 384;
+    this.snapCanvas.height = 216;
+    this.snapCtx = this.snapCanvas.getContext('2d');
+
     this.prevGray = null;
     this.cocoModel = null;
     this.lastVisionTs = 0;
@@ -4347,6 +4523,31 @@ class VisionGestureEngine {
     this.running = false;
     this._raf = null;
     this._gestureBannerTimer = null;
+  }
+
+  ingestNativeFrame(dataUrl) {
+    if (!dataUrl || typeof dataUrl !== 'string') return;
+    this.latestNativeDataUrl = dataUrl;
+    this.nativeFrameImg.src = dataUrl;
+  }
+
+  captureSnapshotDataUrl() {
+    if (this.store.state.isNativeAndroid && this.latestNativeDataUrl) {
+      return this.latestNativeDataUrl;
+    }
+    const src = this.getSource?.();
+    if (!src) return null;
+    try {
+      if (src instanceof HTMLVideoElement && src.readyState >= 2 && src.videoWidth > 0) {
+        this.snapCtx.drawImage(src, 0, 0, this.snapCanvas.width, this.snapCanvas.height);
+        return this.snapCanvas.toDataURL('image/jpeg', 0.72);
+      }
+      if (src instanceof HTMLCanvasElement && src.width > 0) {
+        this.snapCtx.drawImage(src, 0, 0, this.snapCanvas.width, this.snapCanvas.height);
+        return this.snapCanvas.toDataURL('image/jpeg', 0.72);
+      }
+    } catch (_) {}
+    return null;
   }
 
   start() {
@@ -4385,7 +4586,7 @@ class VisionGestureEngine {
         this.store.state.vision.neuralReady = true;
         this.store.state.vision.neuralLoading = false;
         this.store.state.vision.engineLoaded = 'TFJS COCO-SSD (80 classes)';
-        this.store.showToast('Neural Object Recognition (COCO-SSD) active!');
+        this.store.showToast('Neural Object Recognition (COCO-SSD 80 classes) active!');
         this.store.emit(['vision']);
         return true;
       }
@@ -4394,7 +4595,7 @@ class VisionGestureEngine {
       console.warn('[AETHER Vision] Falling back to Local Edge-CV:', err);
       this.store.state.vision.neuralLoading = false;
       this.store.state.vision.engineLoaded = 'Local Edge-CV (<3ms offline)';
-      this.store.showToast('Offline/sandboxed: using fast Local Edge-CV engine', 'info');
+      this.store.showToast('Offline: using fast Local Edge-CV object scanner', 'info');
       this.store.emit(['vision']);
       return false;
     }
@@ -4413,9 +4614,18 @@ class VisionGestureEngine {
   }
 
   tick(ts) {
+    if (this.store.state.isNativeAndroid) {
+      // On Native Android, frame analysis triggers directly inside nativeFrameImg.onload;
+      // keep stereo bounding box overlay crisp here!
+      this._drawVisionOverlay();
+      return;
+    }
     const source = this.getSource();
     if (!source) return;
+    this._processSourceFrame(source, ts);
+  }
 
+  _processSourceFrame(source, ts) {
     const w = this.workCanvas.width;
     const h = this.workCanvas.height;
 
@@ -4437,17 +4647,21 @@ class VisionGestureEngine {
     if (!drew) return;
     const imgData = this.workCtx.getImageData(0, 0, w, h);
 
-    // 1. Run low-latency Optical-Flow Gesture Tracking at ~20Hz when live camera active
+    // 1. Run low-latency Optical-Flow Gesture Tracking when live camera active
     if (this.store.state.gesture.enabled && ts - this.lastGestureTs > 50) {
       this.lastGestureTs = ts;
       this._analyzeGestures(imgData, w, h, ts);
     }
 
-    // 2. Run Vision Recognition at ~4Hz (COCO-SSD) or ~8Hz (Local Edge-CV)
-    const visionInterval = this.cocoModel ? 240 : 140;
+    // 2. Run Vision Recognition (COCO-SSD 80-class Neural Net OR <2ms Local Edge-CV)
+    const visionInterval = this.cocoModel ? 280 : 160;
     if (this.store.state.vision.scanning && ts - this.lastVisionTs > visionInterval) {
       this.lastVisionTs = ts;
-      if (this.cocoModel && source instanceof HTMLVideoElement && source.readyState >= 2) {
+      const canRunNeural = this.cocoModel && (
+        (source instanceof HTMLVideoElement && source.readyState >= 2) ||
+        (source === this.nativeFrameCanvas && this.hasNativeFrame)
+      );
+      if (canRunNeural) {
         this._runNeuralVision(source);
       } else {
         this._runLocalEdgeVision(imgData, w, h);
@@ -4458,13 +4672,13 @@ class VisionGestureEngine {
     this._drawVisionOverlay();
   }
 
-  async _runNeuralVision(videoEl) {
+  async _runNeuralVision(mediaEl) {
     if (this._neuralBusy) return;
     this._neuralBusy = true;
     try {
-      const preds = await this.cocoModel.detect(videoEl, 6, 0.42);
-      const vw = videoEl.videoWidth || 1280;
-      const vh = videoEl.videoHeight || 720;
+      const preds = await this.cocoModel.detect(mediaEl, 6, 0.42);
+      const vw = mediaEl.videoWidth || mediaEl.width || 192;
+      const vh = mediaEl.videoHeight || mediaEl.height || 108;
       const detections = preds.map((p, idx) => {
         const [bx, by, bw, bh] = p.bbox;
         const normH = bh / vh;
@@ -4478,7 +4692,7 @@ class VisionGestureEngine {
           w: bw / vw,
           h: bh / vh,
           distM: estDist,
-          color: idx === 0 ? '#38e8ff' : '#ffb347'
+          color: idx === 0 ? '#38f2ff' : '#ffaa2c'
         };
       });
       this.store.state.vision.detections = detections;
@@ -4896,17 +5110,44 @@ class VisionGestureEngine {
 
 // === src/core/ai-engine.js ===
 /**
- * AETHER HUD — Built-in Multi-Style AI Assistant (Local HUD Agent + Optional Cloud/Ollama LLM)
+ * AETHER HUD — Real Multi-Provider AI Assistant & Multimodal Vision Engine
  *
- * Works immediately out of the box with zero API keys to control presets,
- * styles, widgets, calls, texts, camera, battery, and vision inspection.
- * Optionally connects to OpenAI / Gemini / OpenRouter / Local Ollama if user adds an API key.
+ * Supports user API keys directly out of the box:
+ *  - Google Gemini (gemini-2.5-flash / gemini-2.0-flash) with live camera Vision!
+ *  - OpenAI (gpt-4o-mini / gpt-4o) with live camera Vision!
+ *  - OpenRouter / Custom OpenAI-Compatible endpoints (Groq, Together, DeepSeek, etc.)
+ *  - Local Ollama (http://localhost:11434 or LAN IP)
+ *  - Instant Built-in Local HUD Agent for zero-latency HUD commands (Switch theme, Set IPD, Add map, Navigate, etc.)
  */
+
+const AI_PROVIDER_DEFAULTS = {
+  local: { label: 'Local HUD Agent (No Key)', model: '', endpoint: '' },
+  gemini: {
+    label: 'Google Gemini API',
+    model: 'gemini-2.5-flash',
+    endpoint: 'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent'
+  },
+  openai: {
+    label: 'OpenAI API',
+    model: 'gpt-4o-mini',
+    endpoint: 'https://api.openai.com/v1/chat/completions'
+  },
+  openrouter: {
+    label: 'OpenRouter / Custom OpenAI API',
+    model: 'openai/gpt-4o-mini',
+    endpoint: 'https://openrouter.ai/api/v1/chat/completions'
+  },
+  ollama: {
+    label: 'Local Ollama',
+    model: 'llama3.2',
+    endpoint: 'http://localhost:11434/v1/chat/completions'
+  }
+};
 
 class HudAiEngine {
   constructor(store, actions) {
     this.store = store;
-    this.actions = actions; // { switchCamera, triggerScan, captureFrameDataUrl }
+    this.actions = actions; // { switchNextCamera, captureSnapshot }
     this.recognition = null;
   }
 
@@ -4965,10 +5206,49 @@ class HudAiEngine {
     try {
       window.speechSynthesis.cancel();
       const utter = new SpeechSynthesisUtterance(text);
-      utter.rate = 1.06;
+      utter.rate = 1.05;
       utter.pitch = this.store.state.preset.theme === 'ironman' ? 0.94 : 1.0;
       window.speechSynthesis.speak(utter);
     } catch (_) {}
+  }
+
+  _resolveEffectiveConfig(widgetConfig = {}) {
+    const g = this.store.state.ai;
+    const provider = (g.provider && g.provider !== 'local')
+      ? g.provider
+      : (widgetConfig.provider && widgetConfig.provider !== 'local' ? widgetConfig.provider : 'local');
+    const apiKey = (g.apiKey || '').trim();
+    const defaults = AI_PROVIDER_DEFAULTS[provider] || AI_PROVIDER_DEFAULTS.local;
+    const model = (g.model || widgetConfig.model || defaults.model || '').trim();
+    const apiEndpoint = (g.apiEndpoint || widgetConfig.apiEndpoint || '').trim();
+    const autoSpeak = Boolean(g.autoSpeak || widgetConfig.autoSpeak);
+    return { provider, apiKey, model, apiEndpoint, autoSpeak };
+  }
+
+  async testConnection() {
+    const cfg = this._resolveEffectiveConfig();
+    if (cfg.provider === 'local') {
+      this.store.showToast('Select Gemini, OpenAI, OpenRouter, or Ollama to test an API key');
+      return { ok: true, message: 'Local HUD Agent active' };
+    }
+    if (cfg.provider !== 'ollama' && !cfg.apiKey) {
+      this.store.showToast(`Enter your ${cfg.provider.toUpperCase()} API key first`, 'error');
+      return { ok: false, message: 'Missing API key' };
+    }
+    this.store.state.ai.statusText = `Testing ${cfg.provider.toUpperCase()}...`;
+    this.store.emit(['ai']);
+    try {
+      const reply = await this._callExternalLlm('Reply with "Online" in 3 words or less.', cfg, null);
+      this.store.state.ai.statusText = `✓ ${cfg.provider.toUpperCase()} · ${cfg.model}`;
+      this.store.showToast(`AI Connected (${cfg.provider.toUpperCase()}): ${reply.slice(0, 48)}`);
+      this.store.emit(['ai']);
+      return { ok: true, message: reply };
+    } catch (err) {
+      this.store.state.ai.statusText = `✕ ${err.message.slice(0, 32)}`;
+      this.store.showToast(`API Test Failed: ${err.message}`, 'error');
+      this.store.emit(['ai']);
+      return { ok: false, message: err.message };
+    }
   }
 
   async ask(promptText, widgetConfig = {}) {
@@ -4982,37 +5262,48 @@ class HudAiEngine {
     this.store.state.ai.thinking = true;
     this.store.emit(['ai']);
 
-    // 1. Check built-in local HUD command intents first (instant <5ms execution!)
-    const localReply = this._tryLocalHudCommand(query);
-    if (localReply) {
-      await new Promise((r) => setTimeout(r, 180));
-      this._finishReply(localReply, widgetConfig);
+    const cfg = this._resolveEffectiveConfig(widgetConfig);
+    const hasCloudLlm = cfg.provider !== 'local' && (Boolean(cfg.apiKey) || cfg.provider === 'ollama');
+
+    // 1. Always execute direct HUD control commands immediately (switch theme, set IPD, add module, navigate, etc.)
+    const directCommandReply = this._tryDirectHudCommand(query);
+    if (directCommandReply) {
+      await new Promise((r) => setTimeout(r, 120));
+      this._finishReply(directCommandReply, cfg);
       return;
     }
 
-    // 2. If user configured a real LLM API key / Ollama endpoint, call it!
-    const apiKey = this.store.state.ai.apiKey;
-    const provider = widgetConfig.provider || 'local';
-    if ((provider === 'openai' || provider === 'ollama') && (apiKey || provider === 'ollama')) {
+    // 2. If user has configured a real API key / Ollama, route conversational & visual queries directly to their LLM!
+    if (hasCloudLlm) {
+      const wantsVision = /\b(see|seeing|look|looking|identify|camera|front of me|holding|read this|what is this)\b/i.test(query);
+      let snapshotDataUrl = null;
+      if (wantsVision) {
+        if (window.AetherNative?.requestVisionSnapshot) {
+          try { window.AetherNative.requestVisionSnapshot(); } catch (_) {}
+        }
+        snapshotDataUrl = this.actions?.captureSnapshot?.() || null;
+      }
       try {
-        const reply = await this._callExternalLlm(query, widgetConfig, apiKey);
-        this._finishReply(reply, widgetConfig);
+        const reply = await this._callExternalLlm(query, cfg, snapshotDataUrl);
+        this.store.state.ai.statusText = `✓ ${cfg.provider.toUpperCase()} · ${cfg.model}`;
+        this._finishReply(reply, cfg);
         return;
       } catch (err) {
+        this.store.state.ai.statusText = `✕ ${err.message.slice(0, 32)}`;
         this._finishReply(
-          `External LLM unreachable (${err.message}). Falling back to local HUD telemetry: ${this._localGeneralAnswer(query)}`,
-          widgetConfig
+          `${cfg.provider.toUpperCase()} error: ${err.message}. Check your API key/model in AI settings.`,
+          cfg
         );
         return;
       }
     }
 
-    // 3. Built-in context-aware HUD assistant answer
-    await new Promise((r) => setTimeout(r, 260));
-    this._finishReply(this._localGeneralAnswer(query), widgetConfig);
+    // 3. Offline local HUD fallback answers (telemetry, vision summary, weather, battery, notifications)
+    await new Promise((r) => setTimeout(r, 180));
+    this._finishReply(this._localOfflineAnswer(query), cfg);
   }
 
-  _finishReply(text, widgetConfig) {
+  _finishReply(text, cfg) {
     const now = new Date();
     const ts = `${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     this.store.state.ai.thinking = false;
@@ -5021,145 +5312,88 @@ class HudAiEngine {
       this.store.state.ai.messages = this.store.state.ai.messages.slice(-24);
     }
     this.store.emit(['ai']);
-    if (widgetConfig.autoSpeak) {
+    if (cfg.autoSpeak) {
       this.speak(text);
     }
   }
 
-  _tryLocalHudCommand(raw) {
+  _tryDirectHudCommand(raw) {
     const q = raw.toLowerCase();
     const persona = this.store.state.preset.aiPersona || HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER';
 
-    // Preset / theme switches
-    if (q.includes('halo') || q.includes('spartan') || q.includes('mjolnir')) {
+    // Explicit theme switches
+    if (/\b(switch|change|load|mode)\b.*\b(halo|spartan|mjolnir)\b/.test(q) || q === 'halo') {
       this.store.loadBuiltinPreset('halo');
-      return `WEAPON // UNSC: MJOLNIR Mk.VI visor engaged. Shield arc, motion tracker & tac-map active.`;
+      return `WEAPON // UNSC: MJOLNIR Mk.VI visor engaged.`;
     }
-    if (q.includes('iron man') || q.includes('jarvis') || q.includes('mark')) {
+    if (/\b(switch|change|load|mode)\b.*\b(iron man|jarvis|mark)\b/.test(q) || q === 'iron man') {
       this.store.loadBuiltinPreset('ironman');
-      return `J.A.R.V.I.S.: Mark LXXXV holographic projection online. Arc telemetry and biometrics active.`;
+      return `J.A.R.V.I.S.: Mark LXXXV holographic projection online.`;
     }
-    if (q.includes('liquid glass') || (q.includes('vision') && q.includes('style'))) {
+    if (/\b(switch|change|load|mode)\b.*\b(liquid glass)\b/.test(q) || q === 'liquid glass') {
       this.store.loadBuiltinPreset('liquidglass');
-      return `${persona}: Switched to Liquid Glass refractive spatial interface.`;
+      return `${persona}: Switched to Liquid Glass spatial interface.`;
     }
-    if (q.includes('modern') || q.includes('minimal')) {
+    if (/\b(switch|change|load|mode)\b.*\b(modern|minimal)\b/.test(q) || q === 'modern') {
       this.store.loadBuiltinPreset('modern');
-      return `${persona}: Loaded Modern Aero Minimal HUD layout.`;
+      return `${persona}: Loaded Modern Aero Minimal HUD.`;
     }
 
-    // IPD command (e.g. "set ipd 68")
-    const ipdMatch = q.match(/ipd\s*(?:to\s*)?(\d{2}(?:\.\d)?)/);
+    // IPD calibration
+    const ipdMatch = q.match(/(?:set\s+)?ipd\s*(?:to\s*)?(\d{2}(?:\.\d)?)/);
     if (ipdMatch) {
       const mm = Math.max(54, Math.min(76, Number(ipdMatch[1])));
       this.store.updateOptics({ ipdMm: mm });
-      return `${persona}: Calibrated Cardboard pupil distance (IPD) to ${mm}mm across camera & 3D HUD.`;
+      return `${persona}: Calibrated Cardboard IPD to ${mm}mm across camera & 3D HUD.`;
+    }
+
+    // Google Maps navigation command
+    const navMatch = raw.match(/^(?:navigate|directions|route|go)\s+to\s+(.+)$/i);
+    if (navMatch) {
+      const dest = navMatch[1].trim();
+      this.store.state.nav.destination = dest;
+      this.store.openGoogleMaps(dest);
+      return `${persona}: Launching Google Maps navigation to "${dest}".`;
     }
 
     // Add widgets
     if (q.startsWith('add ')) {
-      if (q.includes('map') || q.includes('nav')) {
-        this.store.addWidget('map');
-        return `${persona}: Added Tactical Mini-Map to your visor.`;
+      const mapAdd = [
+        [['map', 'nav'], 'map', 'Tactical Mini-Map'],
+        [['compass', 'heading'], 'compass', 'Horizon Compass Ribbon'],
+        [['vital', 'heart', 'bio', 'ecg'], 'vitals', 'Biometrics & ECG'],
+        [['weather', 'temp', 'wind'], 'weather', 'Weather & Atmo'],
+        [['clock', 'timer', 'chrono', 'stopwatch'], 'clock', 'Chrono & Timer'],
+        [['music', 'media', 'audio'], 'media', 'Spatial Audio Deck'],
+        [['youtube', 'video'], 'youtube', 'YouTube Player'],
+        [['battery', 'shield'], 'battery', 'Battery & Shield'],
+        [['text', 'message', 'sms'], 'texting', 'Texting / SMS'],
+        [['call', 'phone'], 'calls', 'Phone Calls'],
+        [['notif'], 'notifications', 'Notifications Feed'],
+        [['vision', 'scan', 'recognition'], 'vision', 'Image Recognition']
+      ];
+      for (const [keys, type, label] of mapAdd) {
+        if (keys.some((k) => q.includes(k))) {
+          this.store.addWidget(type);
+          return `${persona}: Added ${label} to your visor.`;
+        }
       }
-      if (q.includes('compass') || q.includes('heading')) {
-        this.store.addWidget('compass');
-        return `${persona}: Added Horizon Compass Ribbon.`;
-      }
-      if (q.includes('vital') || q.includes('heart') || q.includes('bio') || q.includes('ecg')) {
-        this.store.addWidget('vitals');
-        return `${persona}: Added Biometrics & ECG monitor.`;
-      }
-      if (q.includes('weather') || q.includes('temp') || q.includes('wind')) {
-        this.store.addWidget('weather');
-        return `${persona}: Added Atmosphere & Weather telemetry.`;
-      }
-      if (q.includes('clock') || q.includes('timer') || q.includes('chrono') || q.includes('stopwatch')) {
-        this.store.addWidget('clock');
-        return `${persona}: Added Spatial Chrono & Mission Timer.`;
-      }
-      if (q.includes('music') || q.includes('media') || q.includes('audio')) {
-        this.store.addWidget('media');
-        return `${persona}: Added Spatial Audio Deck.`;
-      }
-      if (q.includes('youtube') || q.includes('video')) {
-        this.store.addWidget('youtube');
-        return `${persona}: Added floating YouTube Player to your HUD.`;
-      }
-      if (q.includes('battery') || q.includes('shield')) {
-        this.store.addWidget('battery');
-        return `${persona}: Added Battery & Shield module.`;
-      }
-      if (q.includes('text') || q.includes('message') || q.includes('sms')) {
-        this.store.addWidget('texting');
-        return `${persona}: Added Texting / SMS widget.`;
-      }
-      if (q.includes('call') || q.includes('phone')) {
-        this.store.addWidget('calls');
-        return `${persona}: Added Phone Calls module.`;
-      }
-      if (q.includes('notif')) {
-        this.store.addWidget('notifications');
-        return `${persona}: Added Notifications feed.`;
-      }
-      if (q.includes('vision') || q.includes('scan') || q.includes('recognition')) {
-        this.store.addWidget('vision');
-        return `${persona}: Added Image Recognition scanner.`;
-      }
-    }
-
-    // Weather / Navigation / Vitals readouts
-    if (q.includes('weather') || q.includes('temperature')) {
-      const w = this.store.state.weather;
-      return `${persona}: ${w.condition}, ${w.tempC}°C, wind ${w.windKmh} km/h ${w.windDir}, humidity ${w.humidity}%.`;
-    }
-    if (q.includes('heart') || q.includes('vitals') || q.includes('bpm')) {
-      const v = this.store.state.vitals;
-      return `${persona}: Heart rate ${v.bpm} BPM, SpO₂ ${v.spo2}%, suit integrity ${v.suitIntegrity}%.`;
-    }
-    if (q.includes('waypoint') || q.includes('heading') || q.includes('where')) {
-      const nav = this.store.state.nav;
-      const wp = nav.waypoints[nav.activeWaypointIdx];
-      return `${persona}: Heading ${Math.round(nav.heading)}°, altitude ${nav.altitudeM}m. Active waypoint: ${wp?.name || 'NONE'} (${wp?.distM || 0}m).`;
-    }
-
-    // Battery status
-    if (q.includes('battery') || q.includes('power') || q.includes('charge')) {
-      const b = this.store.state.battery;
-      return `${persona}: Power cell is at ${b.level}% (${b.charging ? 'Charging' : `~${b.dischargingTimeMin} min remaining`}).`;
-    }
-
-    // Vision / what do you see
-    if (q.includes('see') || q.includes('look') || q.includes('scan') || q.includes('target') || q.includes('object')) {
-      const v = this.store.state.vision;
-      const top = v.detections.map((d) => `${d.label} (${Math.round(d.confidence * 100)}%, ~${d.distM}m)`).join('; ');
-      return top
-        ? `${persona}: Visual scan active (${v.engineLoaded}). Locked targets: ${top}.`
-        : `${persona}: ${v.sceneSummary}.`;
-    }
-
-    // Latency / camera
-    if (q.includes('latency') || q.includes('fps') || q.includes('speed')) {
-      const t = this.store.state.telemetry;
-      return `${persona}: Passthrough running at ${t.fps} FPS, estimated ${t.passthroughLatencyMs}ms (${t.pipeline}).`;
     }
 
     if (q.includes('switch camera') || q.includes('next camera')) {
       this.actions?.switchNextCamera?.();
-      return `${persona}: Cycling to next available camera lens.`;
+      return `${persona}: Cycling to next camera lens.`;
     }
 
-    // Calls
     if (q.includes('answer') && q.includes('call')) {
       this.store.updateCall({ status: 'active', durationSec: 0 });
-      return `${persona}: Call with ${this.store.state.call.caller} connected on hands-free link.`;
+      return `${persona}: Call with ${this.store.state.call.caller} connected.`;
     }
     if ((q.includes('end') || q.includes('hang') || q.includes('decline')) && q.includes('call')) {
       this.store.updateCall({ status: 'ended' });
       return `${persona}: Voice channel closed.`;
     }
 
-    // Texting
     const textMatch = raw.match(/^(?:text|message|reply)\s+([a-z]+)\s+(.+)$/i);
     if (textMatch) {
       const targetName = textMatch[1].toLowerCase();
@@ -5171,59 +5405,143 @@ class HudAiEngine {
       return `${persona}: Sent "${body}" to ${this.store.state.messages.threads[threadId].name}.`;
     }
 
-    // Notifications
-    if (q.includes('notif') || q.includes('alert')) {
-      const notifs = this.store.state.notifications;
-      if (!notifs.length) return `${persona}: No unread notifications.`;
-      return `${persona}: ${notifs.length} alert(s). Latest from ${notifs[0].title}: "${notifs[0].body}"`;
-    }
-
-    // Share code
-    if (q.includes('share') || q.includes('export') || q.includes('preset code')) {
+    if (q.includes('export preset') || q.includes('share code') || q.includes('preset code')) {
       const code = this.store.exportPresetText();
       navigator.clipboard?.writeText(code).catch(() => {});
-      return `${persona}: Copied your AETHER1 share code (${code.length} chars) to clipboard!`;
+      return `${persona}: Copied your AETHER1 preset code (${code.length} chars) to clipboard.`;
     }
 
     return null;
   }
 
-  _localGeneralAnswer(query) {
+  _localOfflineAnswer(query) {
     const persona = this.store.state.preset.aiPersona || HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER';
     const q = query.toLowerCase();
+
+    if (q.includes('battery') || q.includes('power') || q.includes('charge')) {
+      const b = this.store.state.battery;
+      return `${persona}: Power cell at ${b.level}% (${b.charging ? 'Charging' : `~${b.dischargingTimeMin}m remaining`}).`;
+    }
+    if (q.includes('see') || q.includes('look') || q.includes('scan') || q.includes('object')) {
+      const v = this.store.state.vision;
+      const top = v.detections.map((d) => `${d.label} (${Math.round(d.confidence * 100)}%, ~${d.distM}m)`).join('; ');
+      return top
+        ? `${persona}: Visual scan (${v.engineLoaded}): ${top}. Add a Gemini/OpenAI key for full AI Vision descriptions.`
+        : `${persona}: ${v.sceneSummary}. Add a Gemini/OpenAI API key for full AI Vision.`;
+    }
+    if (q.includes('weather') || q.includes('temperature')) {
+      const w = this.store.state.weather;
+      return `${persona}: ${w.condition}, ${w.tempC}°C, wind ${w.windKmh} km/h ${w.windDir}, humidity ${w.humidity}%.`;
+    }
+    if (q.includes('notif') || q.includes('alert')) {
+      const notifs = this.store.state.notifications;
+      if (!notifs.length) return `${persona}: No active phone notifications.`;
+      return `${persona}: ${notifs.length} alert(s). Latest from ${notifs[0].app} (${notifs[0].title}): "${notifs[0].body}"`;
+    }
     if (q.includes('time') || q.includes('date')) {
       return `${persona}: Local time is ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}.`;
     }
-    if (q.includes('help') || q.includes('what can you do')) {
-      return `${persona}: Try "Switch to Halo", "Add map", "Add weather", "Add vitals", "Set IPD 68", "What do you see?", "Read battery", or connect an OpenAI/Ollama key in settings.`;
+    if (q.includes('where') || q.includes('gps') || q.includes('location')) {
+      const n = this.store.state.nav;
+      return `${persona}: GPS ${n.gpsActive ? 'LOCKED' : 'STANDBY'} at ${n.lat.toFixed(4)}, ${n.lon.toFixed(4)} · Heading ${Math.round(n.heading)}°.`;
     }
-    return `${persona}: Processed "${query}". Local HUD agent active — add an OpenAI or Ollama endpoint in AI settings for cloud LLM responses.`;
+    return `${persona}: Local agent active. Enter your Gemini, OpenAI, OpenRouter, or Ollama API key in Phone Home → AI Setup (or Studio AI Inspector) to ask open-ended & camera vision questions!`;
   }
 
-  async _callExternalLlm(query, cfg, apiKey) {
-    const endpoint = cfg.apiEndpoint?.trim() || (cfg.provider === 'ollama'
-      ? 'http://localhost:11434/v1/chat/completions'
-      : 'https://api.openai.com/v1/chat/completions');
-    const model = cfg.model || (cfg.provider === 'ollama' ? 'llama3.2' : 'gpt-4o-mini');
+  _buildSystemPrompt() {
+    const s = this.store.state;
+    const persona = s.preset.aiPersona || HUD_STYLES[s.preset.theme]?.aiPersona || 'AETHER';
+    const topNotifs = s.notifications.slice(0, 3).map((n) => `${n.app}/${n.title}: ${n.body}`).join(' | ');
+    const detections = s.vision.detections.map((d) => `${d.label}(${Math.round(d.confidence * 100)}%)`).join(', ');
+    return [
+      `You are ${persona}, a concise AR Cardboard HUD assistant. Keep answers brief (1-3 sentences) for clear reading inside a VR visor.`,
+      `Live HUD context: Battery ${s.battery.level}%${s.battery.charging ? ' charging' : ''};`,
+      `GPS ${s.nav.gpsActive ? `${s.nav.lat.toFixed(4)},${s.nav.lon.toFixed(4)}` : 'uncalibrated'}, Heading ${Math.round(s.nav.heading)}°;`,
+      `Weather ${s.weather.tempC}°C ${s.weather.condition};`,
+      `Detected objects: ${detections || 'none'};`,
+      `Recent notifications: ${topNotifs || 'none'}.`
+    ].join(' ');
+  }
+
+  async _callExternalLlm(query, cfg, snapshotDataUrl = null) {
+    const sysPrompt = this._buildSystemPrompt();
+
+    // 1. GOOGLE GEMINI REST API (supports live camera image via inline_data!)
+    if (cfg.provider === 'gemini') {
+      const model = cfg.model || 'gemini-2.5-flash';
+      const base = cfg.apiEndpoint
+        ? cfg.apiEndpoint.replace('{model}', encodeURIComponent(model))
+        : `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`;
+      const sep = base.includes('?') ? '&' : '?';
+      const url = `${base}${sep}key=${encodeURIComponent(cfg.apiKey)}`;
+
+      const parts = [{ text: query }];
+      if (snapshotDataUrl && snapshotDataUrl.includes(',')) {
+        const b64 = snapshotDataUrl.split(',')[1];
+        parts.push({ inline_data: { mime_type: 'image/jpeg', data: b64 } });
+      }
+
+      const res = await fetch(url, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          systemInstruction: { parts: [{ text: sysPrompt }] },
+          contents: [{ role: 'user', parts }],
+          generationConfig: { maxOutputTokens: 160, temperature: 0.7 }
+        })
+      });
+      if (!res.ok) {
+        let detail = `HTTP ${res.status}`;
+        try {
+          const errJson = await res.json();
+          if (errJson?.error?.message) detail = errJson.error.message;
+        } catch (_) {}
+        throw new Error(detail);
+      }
+      const data = await res.json();
+      const text = data.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('').trim();
+      return text || 'No response from Gemini.';
+    }
+
+    // 2. OPENAI / OPENROUTER / CUSTOM OPENAI-COMPATIBLE / OLLAMA
+    const defaultEp = AI_PROVIDER_DEFAULTS[cfg.provider]?.endpoint || AI_PROVIDER_DEFAULTS.openai.endpoint;
+    const endpoint = cfg.apiEndpoint || defaultEp;
+    const model = cfg.model || AI_PROVIDER_DEFAULTS[cfg.provider]?.model || 'gpt-4o-mini';
 
     const headers = { 'Content-Type': 'application/json' };
-    if (apiKey) headers.Authorization = `Bearer ${apiKey}`;
+    if (cfg.apiKey) headers.Authorization = `Bearer ${cfg.apiKey}`;
+    if (cfg.provider === 'openrouter') {
+      headers['HTTP-Referer'] = window.location.origin || 'https://applejuice7867.github.io/ironman-hud/';
+      headers['X-Title'] = 'AETHER HUD';
+    }
 
-    const sysPrompt = `You are ${HUD_STYLES[this.store.state.preset.theme]?.aiPersona || 'AETHER'}, a concise AR headset HUD AI assistant. Keep answers under 2 sentences for easy reading inside Google Cardboard. Current HUD context: battery ${this.store.state.battery.level}%, vision sees: ${this.store.state.vision.sceneSummary}.`;
+    const userContent = snapshotDataUrl
+      ? [
+          { type: 'text', text: query },
+          { type: 'image_url', image_url: { url: snapshotDataUrl } }
+        ]
+      : query;
 
     const res = await fetch(endpoint, {
       method: 'POST',
       headers,
       body: JSON.stringify({
         model,
-        max_tokens: 120,
+        max_tokens: 160,
         messages: [
           { role: 'system', content: sysPrompt },
-          { role: 'user', content: query }
+          { role: 'user', content: userContent }
         ]
       })
     });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    if (!res.ok) {
+      let detail = `HTTP ${res.status}`;
+      try {
+        const errJson = await res.json();
+        if (errJson?.error?.message) detail = errJson.error.message;
+      } catch (_) {}
+      throw new Error(detail);
+    }
     const data = await res.json();
     return data.choices?.[0]?.message?.content?.trim() || 'No response received.';
   }
@@ -6366,110 +6684,130 @@ class HudWidgetRenderer {
       case 'map': {
         if (!all && !changedKeys.includes('nav') && !changedKeys.includes('telemetry')) return;
         const nav = state.nav;
-        const zoom = w.config?.zoom || 1;
-        const wp = nav.waypoints[nav.activeWaypointIdx] || nav.waypoints[0];
-        const rangeM = zoom >= 1.5 ? 100 : zoom <= 0.75 ? 500 : 250;
-        if (badge) badge.textContent = nav.gpsActive ? `GPS · ${rangeM}M` : `${rangeM}M`;
+        const zoomLvl = w.config?.tileZoom || (w.config?.zoom >= 1.4 ? 17 : w.config?.zoom <= 0.8 ? 14 : 16);
+        const mapMode = w.config?.mapMode || 'live'; // 'live' (GPS tiles + HUD heading) | 'gmaps' (Google Maps embed)
+        const lat = Number(nav.lat || 22.3193);
+        const lon = Number(nav.lon || 114.1694);
+        const hdg = Math.round(((nav.heading || 0) % 360 + 360) % 360);
+        if (badge) badge.textContent = nav.gpsActive ? `GPS · Z${zoomLvl}` : `MAP · Z${zoomLvl}`;
 
-        const px = nav.posX * 200;
-        const py = nav.posY * 150;
-        const wx = (wp?.x ?? 0.72) * 200;
-        const wy = (wp?.y ?? 0.24) * 150;
-        const hdg = nav.heading || 38;
-        const isHalo = resolvedStyle === 'halo';
-        const isIron = resolvedStyle === 'ironman';
+        // Compute slippy-map tile coordinates for live GPS street map
+        const n = Math.pow(2, zoomLvl);
+        const xf = ((lon + 180) / 360) * n;
+        const latRad = (lat * Math.PI) / 180;
+        const yf = ((1 - Math.log(Math.tan(latRad) + 1 / Math.cos(latRad)) / Math.PI) / 2) * n;
+        const tx = Math.floor(xf);
+        const ty = Math.floor(yf);
+        const offX = (xf - tx) * 256;
+        const offY = (yf - ty) * 256;
+
+        const mapKey = `${mapMode}:${zoomLvl}:${tx}:${ty}:${resolvedStyle}:${nav.gpsActive ? 1 : 0}`;
+        const canPatchHeadingOnly = body.dataset.mapKey === mapKey && mapMode === 'live';
+
+        if (canPatchHeadingOnly) {
+          const arrowEl = body.querySelector('[data-map-heading-arrow]');
+          if (arrowEl) arrowEl.setAttribute('transform', `translate(100 75) rotate(${hdg})`);
+          const coordEl = body.querySelector('[data-map-coords]');
+          if (coordEl) coordEl.textContent = nav.gpsActive ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : `${hdg}° · Tap GPS`;
+          break;
+        }
+
+        body.dataset.mapKey = mapKey;
+        const tileImgs = [];
+        for (let dy = -1; dy <= 1; dy++) {
+          for (let dx = -1; dx <= 1; dx++) {
+            const tileX = ((tx + dx) % n + n) % n;
+            const tileY = Math.max(0, Math.min(n - 1, ty + dy));
+            const leftPx = (dx + 1) * 256;
+            const topPx = (dy + 1) * 256;
+            const url = `https://a.basemaps.cartocdn.com/dark_all/${zoomLvl}/${tileX}/${tileY}.png`;
+            tileImgs.push(`<img src="${url}" alt="" loading="lazy" decoding="async" style="left:${leftPx}px;top:${topPx}px" onerror="this.style.opacity='0'" />`);
+          }
+        }
+        const gridShiftX = Math.round(-(256 + offX));
+        const gridShiftY = Math.round(-(256 + offY));
+        const gmapsEmbedUrl = `https://maps.google.com/maps?q=${lat.toFixed(6)},${lon.toFixed(6)}&z=${zoomLvl}&output=embed`;
 
         body.innerHTML = `
           <div class="hud-map-stage">
-            <svg viewBox="0 0 200 150" class="hud-map-svg">
-              <defs>
-                <radialGradient id="mapCone-${eye.id}-${w.id}" cx="50%" cy="100%" r="100%">
-                  <stop offset="0%" stop-color="${accent}" stop-opacity="0.45"/>
-                  <stop offset="100%" stop-color="${accent}" stop-opacity="0.0"/>
-                </radialGradient>
-              </defs>
-              <g transform="translate(100 75) scale(${zoom}) translate(-100 -75)">
-                ${isHalo ? `
-                  <!-- UNSC Topographical contour lines & tactical grid -->
-                  <path d="M 10 35 Q 60 15 110 38 T 195 28" fill="none" stroke="${accent}" stroke-opacity="0.18" stroke-width="1"/>
-                  <path d="M 5 75 Q 75 55 125 82 T 198 68" fill="none" stroke="${accent}" stroke-opacity="0.22" stroke-width="1"/>
-                  <path d="M 12 118 Q 85 95 140 125 T 195 112" fill="none" stroke="${accent}" stroke-opacity="0.18" stroke-width="1"/>
-                  <path d="M 0 50 L 200 50 M 0 100 L 200 100 M 50 0 L 50 150 M 100 0 L 100 150 M 150 0 L 150 150" stroke="${sec}" stroke-opacity="0.14" stroke-width="0.7"/>
-                  <rect x="28" y="22" width="26" height="18" fill="${accent}" fill-opacity="0.09" stroke="${accent}" stroke-opacity="0.35" stroke-width="0.8"/>
-                  <rect x="132" y="96" width="32" height="22" fill="${accent}" fill-opacity="0.09" stroke="${accent}" stroke-opacity="0.35" stroke-width="0.8"/>
-                ` : `
-                  <!-- Sleek Holographic / Spatial vector street grid -->
-                  <path d="M 0 38 L 200 32 M 0 78 L 200 84 M 0 120 L 200 112" stroke="${accent}" stroke-opacity="0.22" stroke-width="${isIron ? '1.2' : '1.6'}"/>
-                  <path d="M 42 0 L 36 150 M 96 0 L 104 150 M 152 0 L 146 150" stroke="${accent}" stroke-opacity="0.22" stroke-width="${isIron ? '1.2' : '1.6'}"/>
-                  <path d="M 38 78 L 100 36 L 150 34" fill="none" stroke="${accent}" stroke-opacity="0.35" stroke-width="2"/>
-                  <rect x="46" y="42" width="44" height="30" rx="2" fill="${accent}" fill-opacity="0.08" stroke="${accent}" stroke-opacity="0.25" stroke-width="0.8"/>
-                  <rect x="108" y="40" width="34" height="36" rx="2" fill="${accent}" fill-opacity="0.08" stroke="${accent}" stroke-opacity="0.25" stroke-width="0.8"/>
-                  <rect x="44" y="86" width="48" height="26" rx="2" fill="${accent}" fill-opacity="0.06" stroke="${accent}" stroke-opacity="0.2" stroke-width="0.8"/>
-                `}
-                <!-- Distance range rings -->
-                <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="34" fill="none" stroke="${accent}" stroke-opacity="0.2" stroke-dasharray="3 4"/>
-                <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="66" fill="none" stroke="${accent}" stroke-opacity="0.12" stroke-dasharray="2 5"/>
-                <!-- Route line to active waypoint -->
-                ${w.config?.showRoute !== false ? `
-                  <path d="M ${px.toFixed(1)} ${py.toFixed(1)} Q ${((px + wx) / 2 - 12).toFixed(1)} ${((py + wy) / 2 - 10).toFixed(1)} ${wx.toFixed(1)} ${wy.toFixed(1)}"
-                    fill="none" stroke="${sec}" stroke-width="1.8" stroke-dasharray="5 3" opacity="0.9"/>
-                ` : ''}
-                <!-- Waypoint markers -->
-                ${nav.waypoints.map((item, idx) => {
-                  const active = idx === nav.activeWaypointIdx;
-                  const ix = item.x * 200;
-                  const iy = item.y * 150;
-                  return `
-                    <g opacity="${active ? '1' : '0.45'}">
-                      ${active ? `<circle cx="${ix}" cy="${iy}" r="9" fill="none" stroke="${sec}" stroke-width="1" stroke-dasharray="3 2"/>` : ''}
-                      <polygon points="${ix},${iy - 5} ${ix + 5},${iy} ${ix},${iy + 5} ${ix - 5},${iy}" fill="${active ? sec : accent}"/>
-                      ${active ? `<text x="${ix}" y="${iy - 9}" text-anchor="middle" fill="${sec}" font-size="7" font-family="var(--font-mono)" font-weight="700">${escapeHtml(item.name)}</text>` : ''}
-                    </g>
-                  `;
-                }).join('')}
-                <!-- User heading cone & chevron -->
-                <g transform="translate(${px.toFixed(1)} ${py.toFixed(1)}) rotate(${hdg})">
-                  <path d="M 0 0 L -18 -38 A 42 42 0 0 1 18 -38 Z" fill="url(#mapCone-${eye.id}-${w.id})"/>
-                  <polygon points="0,-7 5,5 0,2 -5,5" fill="${accent}" stroke="#02060c" stroke-width="0.8"/>
-                </g>
-              </g>
-            </svg>
+            <div class="hud-map-viewport map-theme-${resolvedStyle}">
+              ${mapMode === 'gmaps' ? `
+                <iframe
+                  class="hud-gmaps-iframe"
+                  src="${gmapsEmbedUrl}"
+                  title="Google Maps HUD"
+                  loading="lazy"
+                  referrerpolicy="no-referrer-when-downgrade"
+                ></iframe>
+              ` : `
+                <div class="hud-map-tiles-wrap" style="transform:translate(${gridShiftX}px, ${gridShiftY}px)">
+                  ${tileImgs.join('')}
+                </div>
+                <svg viewBox="0 0 200 150" class="hud-map-overlay-svg">
+                  <defs>
+                    <radialGradient id="mapCone-${eye.id}-${w.id}" cx="50%" cy="100%" r="100%">
+                      <stop offset="0%" stop-color="${accent}" stop-opacity="0.52"/>
+                      <stop offset="100%" stop-color="${accent}" stop-opacity="0.0"/>
+                    </radialGradient>
+                  </defs>
+                  <circle cx="100" cy="75" r="34" fill="none" stroke="${accent}" stroke-opacity="0.32" stroke-dasharray="3 4"/>
+                  <circle cx="100" cy="75" r="64" fill="none" stroke="${accent}" stroke-opacity="0.16" stroke-dasharray="2 5"/>
+                  <g data-map-heading-arrow="1" transform="translate(100 75) rotate(${hdg})">
+                    <path d="M 0 0 L -18 -40 A 44 44 0 0 1 18 -40 Z" fill="url(#mapCone-${eye.id}-${w.id})"/>
+                    <polygon points="0,-7 5,5 0,2 -5,5" fill="${accent}" stroke="#02060c" stroke-width="0.9"/>
+                  </g>
+                </svg>
+              `}
+            </div>
             <div class="hud-map-footer">
-              <span class="map-wp-info">${escapeHtml((wp?.name || 'SECTOR').split(' ')[0])} · ${wp?.distM || 0}m</span>
+              <span class="map-wp-info" data-map-coords="1">${nav.gpsActive ? `${lat.toFixed(4)}, ${lon.toFixed(4)}` : `${hdg}° · Tap GPS`}</span>
               <div class="map-btns">
-                <button type="button" class="hud-chip-btn" data-map-wp="1" title="Next Waypoint">WP</button>
-                <button type="button" class="hud-chip-btn" data-map-zoom="1" title="Cycle Zoom">${zoom >= 1.4 ? '100m' : zoom <= 0.8 ? '500m' : '250m'}</button>
-                <button type="button" class="hud-chip-btn" data-map-gps="1" title="Live GPS">${nav.gpsActive ? 'GPS✓' : 'GPS'}</button>
+                <button type="button" class="hud-chip-btn" data-map-mode="1" title="Switch Live Tiles / Google Maps Embed">${mapMode === 'gmaps' ? 'Tiles' : 'GMaps'}</button>
+                <button type="button" class="hud-chip-btn" data-map-zoom="1" title="Zoom">Z${zoomLvl}</button>
+                <button type="button" class="hud-chip-btn" data-map-gps="1" title="Lock Live GPS">${nav.gpsActive ? 'GPS✓' : 'GPS'}</button>
+                <button type="button" class="hud-chip-btn" data-map-nav="1" title="Open Google Maps Navigation">Nav</button>
               </div>
             </div>
           </div>
         `;
 
-        body.querySelector('[data-map-wp]')?.addEventListener('click', (e) => {
+        body.querySelector('[data-map-mode]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.store.cycleWaypoint();
+          this.store.updateWidget(w.id, { config: { mapMode: mapMode === 'gmaps' ? 'live' : 'gmaps' } }, false);
         });
         body.querySelector('[data-map-zoom]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          const nextZoom = zoom >= 1.4 ? 0.75 : zoom <= 0.8 ? 1.0 : 1.5;
-          this.store.updateWidget(w.id, { config: { zoom: nextZoom } }, false);
+          const nextZ = zoomLvl >= 17 ? 14 : zoomLvl <= 14 ? 16 : 17;
+          this.store.updateWidget(w.id, { config: { tileZoom: nextZ } }, false);
+        });
+        body.querySelector('[data-map-nav]')?.addEventListener('click', (e) => {
+          e.stopPropagation();
+          this.store.openGoogleMaps(state.nav.destination || '');
         });
         body.querySelector('[data-map-gps]')?.addEventListener('click', (e) => {
           e.stopPropagation();
+          if (window.AetherNative?.requestLocationNow) {
+            window.AetherNative.requestLocationNow();
+            this.store.showToast('Requesting live Android GPS lock...');
+            return;
+          }
           if (!navigator.geolocation) {
-            this.store.showToast('Geolocation unavailable — using tactical simulation', 'error');
+            this.store.showToast('Geolocation unavailable in this browser', 'error');
             return;
           }
           navigator.geolocation.getCurrentPosition(
             (pos) => {
-              this.store.state.nav.lat = Number(pos.coords.latitude.toFixed(4));
-              this.store.state.nav.lon = Number(pos.coords.longitude.toFixed(4));
+              this.store.state.nav.lat = Number(pos.coords.latitude.toFixed(6));
+              this.store.state.nav.lon = Number(pos.coords.longitude.toFixed(6));
               this.store.state.nav.altitudeM = Math.round(pos.coords.altitude || 42);
+              this.store.state.nav.speedKmh = pos.coords.speed ? Number((pos.coords.speed * 3.6).toFixed(1)) : 0;
               this.store.state.nav.gpsActive = true;
-              this.store.showToast(`GPS Locked: ${this.store.state.nav.lat}, ${this.store.state.nav.lon}`);
+              this.store.showToast(`GPS Locked: ${this.store.state.nav.lat.toFixed(4)}, ${this.store.state.nav.lon.toFixed(4)}`);
               this.store.emit(['nav']);
+              window.AetherFetchLiveWeather?.(this.store.state.nav.lat, this.store.state.nav.lon);
             },
-            () => this.store.showToast('GPS permission denied — keeping tactical map sim', 'info')
+            () => this.store.showToast('Allow location permission to lock GPS', 'error'),
+            { enableHighAccuracy: true, timeout: 8000 }
           );
         });
         body.dataset.initialized = '1';
@@ -6578,8 +6916,8 @@ class HudWidgetRenderer {
       case 'media': {
         if (!all && !changedKeys.includes('media')) return;
         const m = state.media;
-        const tr = m.playlist[m.trackIdx] || m.playlist[0];
-        if (badge) badge.textContent = m.playing ? 'PLAY' : 'PAUSE';
+        const tr = m.nativeTrack || m.playlist[m.trackIdx] || m.playlist[0];
+        if (badge) badge.textContent = m.nativeTrack ? 'PHONE' : (m.playing ? 'PLAY' : 'PAUSE');
         body.innerHTML = `
           <div class="media-deck">
             <div class="media-spectrum ${m.playing ? 'active' : ''}">
@@ -6692,28 +7030,43 @@ class HudWidgetRenderer {
       case 'notifications': {
         if (!all && !changedKeys.includes('notifications')) return;
         const items = state.notifications.slice(0, w.config?.maxItems || 3);
-        if (badge) badge.textContent = String(state.notifications.length);
-        body.innerHTML = items.length
-          ? `<div class="notif-list">
-              ${items.map((n) => `
-                <div class="notif-card" data-nid="${escapeHtml(n.id)}">
-                  <div class="notif-top">
-                    <span>${escapeHtml(n.app)} · ${escapeHtml(n.title)}</span>
-                    <span>${escapeHtml(n.time)}</span>
-                  </div>
-                  <div class="notif-body">${escapeHtml(n.body)}</div>
-                  <button class="notif-dismiss" data-dismiss="${escapeHtml(n.id)}" title="Dismiss">✕</button>
-                </div>
-              `).join('')}
-            </div>`
-          : `<div style="opacity:0.6;font-size:10px;margin:auto;text-align:center">All clear · No alerts</div>`;
+        const needsNativePerm = state.isNativeAndroid && !state.notifAccessEnabled;
+        if (badge) badge.textContent = needsNativePerm ? 'SETUP' : (state.isNativeAndroid ? `LIVE · ${state.notifications.length}` : String(state.notifications.length));
 
-        body.querySelectorAll('[data-dismiss]').forEach((btn) => {
-          btn.addEventListener('click', (e) => {
+        if (needsNativePerm) {
+          body.innerHTML = `
+            <div style="margin:auto;text-align:center;display:flex;flex-direction:column;gap:6px;align-items:center;padding:4px">
+              <div style="font-size:9.5px;opacity:0.85">Grant Android Notification Access to stream real phone alerts</div>
+              <button type="button" class="hud-chip-btn" data-open-notif-perm="1">Enable Phone Notifications</button>
+            </div>
+          `;
+          body.querySelector('[data-open-notif-perm]')?.addEventListener('click', (e) => {
             e.stopPropagation();
-            this.store.dismissNotification(btn.dataset.dismiss);
+            window.AetherNative?.openNotificationSettings?.();
           });
-        });
+        } else {
+          body.innerHTML = items.length
+            ? `<div class="notif-list">
+                ${items.map((n) => `
+                  <div class="notif-card" data-nid="${escapeHtml(n.id)}">
+                    <div class="notif-top">
+                      <span>${escapeHtml(n.app)} · ${escapeHtml(n.title)}</span>
+                      <span>${escapeHtml(n.time)}</span>
+                    </div>
+                    <div class="notif-body">${escapeHtml(n.body)}</div>
+                    <button class="notif-dismiss" data-dismiss="${escapeHtml(n.id)}" title="Dismiss">✕</button>
+                  </div>
+                `).join('')}
+              </div>`
+            : `<div style="opacity:0.65;font-size:10px;margin:auto;text-align:center">${state.isNativeAndroid ? 'Phone linked · No active notifications' : 'All clear · No alerts'}</div>`;
+
+          body.querySelectorAll('[data-dismiss]').forEach((btn) => {
+            btn.addEventListener('click', (e) => {
+              e.stopPropagation();
+              this.store.dismissNotification(btn.dataset.dismiss);
+            });
+          });
+        }
         body.dataset.initialized = '1';
         break;
       }
@@ -6803,7 +7156,7 @@ class HudWidgetRenderer {
               <button type="button" class="call-btn muted" data-call="mute">${c.muted ? 'Unmute' : 'Mute'}</button>
               <button type="button" class="call-btn decline" data-call="end">End Call</button>
             ` : `
-              <button type="button" class="call-btn accept" data-call="dial">Redial</button>
+              <button type="button" class="call-btn accept" data-call="dial">Dial</button>
               <button type="button" class="call-btn muted" data-call="sim">Test Ring</button>
             `}
           </div>
@@ -6813,7 +7166,8 @@ class HudWidgetRenderer {
           btn.addEventListener('click', (e) => {
             e.stopPropagation();
             const act = btn.dataset.call;
-            if (act === 'accept' || act === 'dial') this.store.updateCall({ status: 'active', durationSec: 0 });
+            if (act === 'accept') this.store.updateCall({ status: 'active', durationSec: 0 });
+            if (act === 'dial') this.store.dialCurrentCall();
             if (act === 'decline' || act === 'end') this.store.updateCall({ status: 'ended' });
             if (act === 'mute') this.store.updateCall({ muted: !c.muted });
             if (act === 'sim') this.store.updateCall({ status: 'incoming', durationSec: 0 });
@@ -6828,9 +7182,9 @@ class HudWidgetRenderer {
         const v = state.vision;
         if (badge) badge.textContent = v.neuralReady ? 'COCO-SSD' : 'EDGE-CV';
         body.innerHTML = `
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:9px;opacity:0.8">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:4px;font-size:9px;opacity:0.82">
             <span>${escapeHtml(v.engineLoaded)}</span>
-            <button type="button" class="hud-chip-btn" data-vision-nn="1">${v.neuralReady ? 'Neural On' : v.neuralLoading ? 'Loading…' : 'Neural'}</button>
+            <button type="button" class="hud-chip-btn" data-vision-nn="1">${v.neuralReady ? 'Neural On' : v.neuralLoading ? 'Loading…' : 'Neural 80'}</button>
           </div>
           <div class="vision-list">
             ${v.detections.length
@@ -6840,11 +7194,11 @@ class HudWidgetRenderer {
                     <span>${Math.round(d.confidence * 100)}% · ${d.distM}m</span>
                   </div>
                 `).join('')
-              : `<div style="opacity:0.65;font-size:9.5px;padding:4px 0">Scanning camera frame...</div>`
+              : `<div style="opacity:0.65;font-size:9.5px;padding:4px 0">Scanning live camera...</div>`
             }
           </div>
           <div style="display:flex;gap:4px">
-            <button type="button" class="hud-chip-btn" style="flex:1" data-vision-ask="1">Ask AI</button>
+            <button type="button" class="hud-chip-btn" style="flex:1" data-vision-ask="1">AI Vision</button>
             <button type="button" class="hud-chip-btn" data-vision-toggle="1">${v.scanning ? 'Pause' : 'Scan'}</button>
           </div>
         `;
@@ -6856,11 +7210,14 @@ class HudWidgetRenderer {
         body.querySelector('[data-vision-toggle]')?.addEventListener('click', (e) => {
           e.stopPropagation();
           this.store.state.vision.scanning = !this.store.state.vision.scanning;
+          if (window.AetherNative?.setVisionEnabled) {
+            window.AetherNative.setVisionEnabled(this.store.state.vision.scanning);
+          }
           this.store.emit(['vision']);
         });
         body.querySelector('[data-vision-ask]')?.addEventListener('click', (e) => {
           e.stopPropagation();
-          this.aiEngine.ask('What do you see right now?');
+          this.aiEngine.ask('What am I looking at right now?');
         });
         body.querySelectorAll('[data-lock]').forEach((row) => {
           row.addEventListener('click', (e) => {
@@ -6879,7 +7236,8 @@ class HudWidgetRenderer {
         const ai = state.ai;
         const aiStyle = w.config?.aiStyle && w.config.aiStyle !== 'inherit' ? w.config.aiStyle : resolvedStyle;
         const persona = state.preset.aiPersona || HUD_STYLES[aiStyle]?.aiPersona || 'AETHER AI';
-        if (badge) badge.textContent = ai.listening ? 'LISTEN' : ai.thinking ? 'SYNC' : (w.config?.provider || 'LOCAL').toUpperCase();
+        const activeProv = ai.provider && ai.provider !== 'local' ? ai.provider : (w.config?.provider || 'local');
+        if (badge) badge.textContent = ai.listening ? 'LISTEN' : ai.thinking ? 'THINK' : activeProv.toUpperCase();
 
         // Distinct visual core SVG per theme!
         let coreVisual = '';
@@ -6908,7 +7266,7 @@ class HudWidgetRenderer {
             ${coreVisual}
             <div style="min-width:0;flex:1">
               <div style="font-size:10.5px;font-weight:700;letter-spacing:0.06em">${escapeHtml(persona)}</div>
-              <div style="font-size:9px;opacity:0.7">${ai.listening ? 'Listening...' : 'Voice & HUD Agent'}</div>
+              <div style="font-size:8.5px;opacity:0.72;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">${ai.listening ? 'Listening...' : escapeHtml(ai.statusText || 'Voice & HUD Agent')}</div>
             </div>
             <button type="button" class="hud-chip-btn" data-ai-voice="1" title="Voice Command">Mic</button>
           </div>
@@ -7075,7 +7433,8 @@ const visionGesture = new VisionGestureEngine(
   visionOverlayCanvas
 );
 const aiEngine = new HudAiEngine(store, {
-  switchNextCamera: () => passthrough.switchNextCamera()
+  switchNextCamera: () => passthrough.switchNextCamera(),
+  captureSnapshot: () => visionGesture.captureSnapshotDataUrl()
 });
 const widgetRenderer = new HudWidgetRenderer(store, eyeLeftEl, eyeRightEl, aiEngine, visionGesture, viewportStage);
 
@@ -7083,7 +7442,9 @@ let leftTab = 'widgets'; // 'widgets' | 'layers'
 let rightTab = 'widget'; // 'widget' | 'theme' | 'optics'
 let moduleSearchQuery = '';
 let homeCustomBuilderOpen = false;
+let homeAiSetupOpen = false;
 let vrIdleTimer = null;
+let lastWeatherFetchMs = 0;
 
 function esc(str) {
   return String(str ?? '')
@@ -7118,8 +7479,44 @@ const SVG_ICONS = {
 };
 
 // ============================================================================
-// REAL DEVICE SENSORS & LIVE DYNAMIC SIMULATION HEARTBEAT
+// REAL DEVICE SENSORS, LIVE OPEN-METEO WEATHER & DYNAMIC HEARTBEAT
 // ============================================================================
+
+const WMO_CODES = {
+  0: 'Clear Sky', 1: 'Mainly Clear', 2: 'Partly Cloudy', 3: 'Overcast',
+  45: 'Fog', 48: 'Rime Fog', 51: 'Light Drizzle', 53: 'Drizzle', 55: 'Heavy Drizzle',
+  61: 'Light Rain', 63: 'Rain', 65: 'Heavy Rain', 71: 'Light Snow', 73: 'Snow',
+  80: 'Rain Showers', 81: 'Heavy Showers', 95: 'Thunderstorm'
+};
+
+function degToWindCardinal(deg) {
+  const dirs = ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'];
+  return dirs[Math.round((((deg || 0) % 360) + 360) % 360 / 45) % 8];
+}
+
+async function fetchLiveWeather(lat, lon) {
+  const now = Date.now();
+  if (now - lastWeatherFetchMs < 120000) return; // throttle to once every 2 minutes
+  lastWeatherFetchMs = now;
+  try {
+    const url = `https://api.open-meteo.com/v1/forecast?latitude=${lat.toFixed(4)}&longitude=${lon.toFixed(4)}&current=temperature_2m,relative_humidity_2m,weather_code,wind_speed_10m,wind_direction_10m,surface_pressure`;
+    const res = await fetch(url);
+    if (!res.ok) return;
+    const data = await res.json();
+    const cur = data?.current;
+    if (!cur) return;
+    const wx = store.state.weather;
+    wx.tempC = Math.round(cur.temperature_2m ?? wx.tempC);
+    wx.humidity = Math.round(cur.relative_humidity_2m ?? wx.humidity);
+    wx.windKmh = Math.round(cur.wind_speed_10m ?? wx.windKmh);
+    wx.windDir = degToWindCardinal(cur.wind_direction_10m);
+    wx.pressureHpa = Math.round(cur.surface_pressure ?? wx.pressureHpa);
+    wx.condition = WMO_CODES[cur.weather_code] || 'Local Weather';
+    wx.liveLoaded = true;
+    store.emit(['weather']);
+  } catch (_) {}
+}
+window.AetherFetchLiveWeather = fetchLiveWeather;
 
 async function initBatteryApi() {
   if (window.AetherNative?.getBatteryJson) {
@@ -7170,7 +7567,7 @@ function initGyroscope() {
       gamma: e.gamma || 0,
       active: true
     };
-    store.state.nav.heading = (360 - alpha) % 360;
+    store.state.nav.heading = e.webkitCompassHeading != null ? e.webkitCompassHeading : (360 - alpha) % 360;
     widgetRenderer.render(['telemetry', 'nav']);
   });
 }
@@ -7197,9 +7594,9 @@ setInterval(() => {
     changed.push('media');
   }
 
-  // Gentle realistic heading/vitals life when gyro isn't driving it
+  // Gentle heading drift ONLY when neither phone compass nor native sensor is active
   if (!s.telemetry.gyro.active) {
-    s.nav.heading = (s.nav.heading + 1.4) % 360;
+    s.nav.heading = (s.nav.heading + 1.2) % 360;
     changed.push('nav');
   }
 
@@ -7212,10 +7609,60 @@ setInterval(() => {
   }
 }, 1000);
 
-// Native Android Bridge Callbacks
+// Native Android Bridge Callbacks (Real Phone Notifications, GPS, Compass, Steps, Media, Calls & Live Camera Vision!)
 window.AetherHudReceive = {
-  pushNotification(app, title, body) {
-    store.pushNotification({ app, title, body, priority: 'high' });
+  syncNativeNotifications(enabled, items) {
+    store.syncNativeNotifications(enabled, items);
+  },
+  pushNotification(app, title, body, key, time) {
+    store.state.notifAccessEnabled = true;
+    store.pushNotification({ id: key, app, title, body, time: time || 'Now', priority: 'high' });
+  },
+  removeNotification(key) {
+    store.removeNotificationById(key);
+  },
+  updateNativeMedia(title, artist) {
+    store.state.media.nativeTrack = { title: title || 'Playing', artist: artist || 'Phone Audio' };
+    store.state.media.playing = true;
+    store.emit(['media']);
+  },
+  onNativeIncomingCall(caller) {
+    store.updateCall({ status: 'incoming', caller: caller || 'Incoming Call', durationSec: 0 });
+  },
+  updateNativeLocation(lat, lon, altM, speedKmh, bearing, acc) {
+    const nav = store.state.nav;
+    nav.lat = Number(lat);
+    nav.lon = Number(lon);
+    if (altM) nav.altitudeM = Math.round(altM);
+    nav.speedKmh = Number((speedKmh || 0).toFixed(1));
+    nav.accuracyM = Math.round(acc || 10);
+    nav.gpsActive = true;
+    nav.gpsStatus = `GPS ±${nav.accuracyM}m`;
+    if (bearing >= 0 && !store.state.telemetry.gyro.active) {
+      nav.heading = bearing;
+    }
+    store.emit(['nav']);
+    fetchLiveWeather(nav.lat, nav.lon);
+  },
+  updateNativeSensors(azimuth, pitch, roll) {
+    store.state.telemetry.gyro = {
+      alpha: azimuth,
+      beta: 45 + pitch,
+      gamma: roll,
+      active: true
+    };
+    store.state.nav.heading = azimuth;
+    if (store.state.mode !== 'home') {
+      widgetRenderer.render(['telemetry', 'nav']);
+    }
+  },
+  updateNativeSteps(steps) {
+    store.state.vitals.steps = Number(steps) || 0;
+    store.state.vitals.stepsReal = true;
+    store.emit(['vitals']);
+  },
+  onNativeVisionFrame(dataUrl) {
+    visionGesture.ingestNativeFrame(dataUrl);
   },
   updateNativeLatency(latencyMs, fps) {
     store.state.telemetry.passthroughLatencyMs = Math.round(latencyMs);
@@ -7462,6 +7909,59 @@ function renderPhoneHome() {
             }).join('')}
           </div>
         </div>
+
+        <!-- LIVE PHONE SERVICES & AI API KEY -->
+        <div class="home-card">
+          <div class="section-label">
+            <span>Live Phone Links &amp; AI Key</span>
+            <button type="button" class="btn btn-sm" id="home-toggle-ai-btn">${homeAiSetupOpen ? 'Hide AI' : 'AI API Key'}</button>
+          </div>
+          <div class="grid-3">
+            <button type="button" class="btn btn-sm ${s.notifAccessEnabled ? 'active-toggle' : ''}" id="home-btn-notifs" title="Stream real Android phone notifications">
+              ${s.notifAccessEnabled ? '✓ Notifs' : 'Enable Notifs'}
+            </button>
+            <button type="button" class="btn btn-sm ${s.nav.gpsActive ? 'active-toggle' : ''}" id="home-btn-gps" title="Lock live GPS for Map & Weather">
+              ${s.nav.gpsActive ? '✓ GPS Live' : 'Lock GPS'}
+            </button>
+            <button type="button" class="btn btn-sm ${s.vision.neuralReady ? 'active-toggle' : ''}" id="home-btn-neural" title="Load 80-class COCO-SSD Neural Object Detection">
+              ${s.vision.neuralReady ? '✓ Neural 80' : s.vision.neuralLoading ? 'Loading…' : 'Neural CV'}
+            </button>
+          </div>
+          <div style="font-size:11px;color:var(--studio-muted);display:flex;justify-content:space-between;align-items:center">
+            <span>AI: <strong style="color:var(--studio-text)">${esc(s.ai.statusText)}</strong></span>
+            ${s.ai.apiKey || s.ai.provider === 'ollama' ? '<button type="button" class="btn btn-sm" id="home-btn-test-ai">Test AI</button>' : ''}
+          </div>
+          ${homeAiSetupOpen ? `
+            <div class="home-custom-builder">
+              <div class="grid-2">
+                <div class="field-row">
+                  <label class="field-label">AI Provider</label>
+                  <select class="select" id="home-ai-prov">
+                    ${Object.entries(AI_PROVIDER_DEFAULTS).map(([k, v]) => `<option value="${k}" ${s.ai.provider === k ? 'selected' : ''}>${v.label}</option>`).join('')}
+                  </select>
+                </div>
+                <div class="field-row">
+                  <label class="field-label">Model</label>
+                  <input class="input" id="home-ai-model" value="${esc(s.ai.model)}" placeholder="gemini-2.5-flash / gpt-4o-mini" />
+                </div>
+              </div>
+              <div class="field-row">
+                <label class="field-label">API Key (stored locally on phone)</label>
+                <input class="input" type="password" id="home-ai-key" value="${esc(s.ai.apiKey)}" placeholder="AIza... (Gemini) or sk-... (OpenAI)" />
+              </div>
+              ${s.ai.provider === 'openrouter' || s.ai.provider === 'ollama' ? `
+                <div class="field-row">
+                  <label class="field-label">Endpoint URL</label>
+                  <input class="input" id="home-ai-ep" value="${esc(s.ai.apiEndpoint)}" placeholder="${AI_PROVIDER_DEFAULTS[s.ai.provider]?.endpoint || ''}" />
+                </div>
+              ` : ''}
+              <div class="grid-2">
+                <button type="button" class="btn btn-primary btn-sm" id="home-ai-save">Save Key</button>
+                <button type="button" class="btn btn-sm" id="home-ai-test-inline">Test Connection</button>
+              </div>
+            </div>
+          ` : ''}
+        </div>
       </div>
     </div>
   `;
@@ -7529,6 +8029,74 @@ function renderPhoneHome() {
       store.toggleWidgetType(btn.dataset.homeMod);
       renderPhoneHome();
     });
+  });
+
+  // Live phone links & AI key setup bindings
+  document.getElementById('home-btn-notifs')?.addEventListener('click', () => {
+    if (window.AetherNative?.openNotificationSettings) {
+      window.AetherNative.openNotificationSettings();
+    } else {
+      store.showToast('Install the Android APK to stream live phone notifications');
+    }
+  });
+  document.getElementById('home-btn-gps')?.addEventListener('click', () => {
+    if (window.AetherNative?.requestLocationNow) {
+      window.AetherNative.requestLocationNow();
+      store.showToast('Locking Android GPS for Map & Weather...');
+      return;
+    }
+    if (!navigator.geolocation) {
+      store.showToast('Geolocation unavailable in this browser', 'error');
+      return;
+    }
+    navigator.geolocation.getCurrentPosition(
+      (pos) => {
+        store.state.nav.lat = Number(pos.coords.latitude.toFixed(6));
+        store.state.nav.lon = Number(pos.coords.longitude.toFixed(6));
+        store.state.nav.altitudeM = Math.round(pos.coords.altitude || 42);
+        store.state.nav.gpsActive = true;
+        store.showToast(`GPS Locked (${store.state.nav.lat.toFixed(3)}, ${store.state.nav.lon.toFixed(3)})`);
+        fetchLiveWeather(store.state.nav.lat, store.state.nav.lon);
+        store.emit(['nav']);
+        renderPhoneHome();
+      },
+      () => store.showToast('Location permission denied', 'error'),
+      { enableHighAccuracy: true, timeout: 8000 }
+    );
+  });
+  document.getElementById('home-btn-neural')?.addEventListener('click', async () => {
+    await visionGesture.enableNeuralModel();
+    renderPhoneHome();
+  });
+  document.getElementById('home-toggle-ai-btn')?.addEventListener('click', () => {
+    homeAiSetupOpen = !homeAiSetupOpen;
+    renderPhoneHome();
+  });
+  document.getElementById('home-ai-prov')?.addEventListener('change', (e) => {
+    const prov = e.target.value;
+    store.updateAiConfig({ provider: prov, model: AI_PROVIDER_DEFAULTS[prov]?.model || '' });
+    renderPhoneHome();
+  });
+  const saveHomeAi = () => {
+    const provider = document.getElementById('home-ai-prov')?.value || store.state.ai.provider;
+    const model = document.getElementById('home-ai-model')?.value || AI_PROVIDER_DEFAULTS[provider]?.model || '';
+    const apiKey = document.getElementById('home-ai-key')?.value || '';
+    const apiEndpoint = document.getElementById('home-ai-ep')?.value ?? store.state.ai.apiEndpoint;
+    store.updateAiConfig({ provider, model, apiKey, apiEndpoint });
+  };
+  document.getElementById('home-ai-save')?.addEventListener('click', () => {
+    saveHomeAi();
+    store.showToast(`Saved ${store.state.ai.provider.toUpperCase()} AI configuration`);
+    renderPhoneHome();
+  });
+  document.getElementById('home-ai-test-inline')?.addEventListener('click', async () => {
+    saveHomeAi();
+    await aiEngine.testConnection();
+    renderPhoneHome();
+  });
+  document.getElementById('home-btn-test-ai')?.addEventListener('click', async () => {
+    await aiEngine.testConnection();
+    renderPhoneHome();
   });
 }
 
@@ -8073,9 +8641,10 @@ function renderRightPanel() {
 function renderWidgetSpecificInspector(sel) {
   if (sel.type === 'ai') {
     const cfg = sel.config || {};
+    const ai = store.state.ai;
     return `
       <div class="inspector-card">
-        <div class="section-label"><span>AI Assistant Settings</span></div>
+        <div class="section-label"><span>AI API Key &amp; Provider</span><code>${esc(ai.provider.toUpperCase())}</code></div>
         <div class="field-row">
           <label class="field-label">AI Visual Core</label>
           <select class="select" id="ai-style-sel">
@@ -8089,18 +8658,30 @@ function renderWidgetSpecificInspector(sel) {
         <div class="field-row">
           <label class="field-label">Provider</label>
           <select class="select" id="ai-prov-sel">
-            <option value="local" ${cfg.provider === 'local' ? 'selected' : ''}>Built-in Local HUD Agent</option>
-            <option value="openai" ${cfg.provider === 'openai' ? 'selected' : ''}>OpenAI-Compatible API</option>
-            <option value="ollama" ${cfg.provider === 'ollama' ? 'selected' : ''}>Local Ollama Endpoint</option>
+            ${Object.entries(AI_PROVIDER_DEFAULTS).map(([k, v]) => `<option value="${k}" ${ai.provider === k ? 'selected' : ''}>${v.label}</option>`).join('')}
           </select>
         </div>
         <div class="field-row">
-          <label class="field-label">API Key (stored locally)</label>
-          <input class="input" type="password" id="ai-apikey" placeholder="sk-... (optional)" value="${esc(store.state.ai.apiKey)}" />
+          <label class="field-label">API Key (auto-detects Gemini / OpenAI)</label>
+          <input class="input" type="password" id="ai-apikey" placeholder="AIza... (Gemini) or sk-... (OpenAI)" value="${esc(ai.apiKey)}" />
+        </div>
+        <div class="grid-2">
+          <div class="field-row">
+            <label class="field-label">Model</label>
+            <input class="input" id="ai-model" value="${esc(ai.model)}" placeholder="gemini-2.5-flash" />
+          </div>
+          <div class="field-row">
+            <label class="field-label">Status</label>
+            <button type="button" class="btn btn-primary btn-sm" id="ai-test-btn" style="width:100%">Test API Key</button>
+          </div>
+        </div>
+        <div class="field-row">
+          <label class="field-label">Custom Endpoint (optional)</label>
+          <input class="input" id="ai-endpoint" value="${esc(ai.apiEndpoint)}" placeholder="${AI_PROVIDER_DEFAULTS[ai.provider]?.endpoint || 'Default provider URL'}" />
         </div>
         <label class="switch-row">
-          <span>Speak Replies (TTS)</span>
-          <input type="checkbox" id="ai-autospeak" ${cfg.autoSpeak ? 'checked' : ''} />
+          <span>Speak Replies Aloud (TTS)</span>
+          <input type="checkbox" id="ai-autospeak" ${ai.autoSpeak || cfg.autoSpeak ? 'checked' : ''} />
         </label>
       </div>
     `;
@@ -8123,13 +8704,24 @@ function renderWidgetSpecificInspector(sel) {
     `;
   }
   if (sel.type === 'map') {
+    const mMode = sel.config?.mapMode || 'live';
     return `
       <div class="inspector-card">
-        <div class="section-label"><span>Tactical Map Options</span></div>
-        <label class="switch-row">
-          <span>Show Waypoint Route</span>
-          <input type="checkbox" id="map-route-chk" ${sel.config?.showRoute !== false ? 'checked' : ''} />
-        </label>
+        <div class="section-label"><span>GPS &amp; Google Maps</span></div>
+        <div class="field-row">
+          <label class="field-label">Map Renderer</label>
+          <select class="select" id="map-mode-sel">
+            <option value="live" ${mMode === 'live' ? 'selected' : ''}>Live GPS Dark Street Tiles + Heading</option>
+            <option value="gmaps" ${mMode === 'gmaps' ? 'selected' : ''}>Google Maps Live Embed</option>
+          </select>
+        </div>
+        <div class="field-row">
+          <label class="field-label">Google Maps Destination</label>
+          <div style="display:flex;gap:5px">
+            <input class="input" id="map-dest-input" value="${esc(store.state.nav.destination)}" placeholder="e.g. Coffee shop or address" />
+            <button type="button" class="btn btn-primary btn-sm" id="map-nav-go">Go</button>
+          </div>
+        </div>
       </div>
     `;
   }
@@ -8200,11 +8792,34 @@ function bindWidgetInspectorEvents(sel) {
 
   // Type-specific
   document.getElementById('ai-style-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { aiStyle: e.target.value } }, true));
-  document.getElementById('ai-prov-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { provider: e.target.value } }, true));
-  document.getElementById('ai-apikey')?.addEventListener('change', (e) => store.setApiKey(e.target.value));
-  document.getElementById('ai-autospeak')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { autoSpeak: e.target.checked } }));
+  document.getElementById('ai-prov-sel')?.addEventListener('change', (e) => {
+    const prov = e.target.value;
+    store.updateAiConfig({ provider: prov, model: AI_PROVIDER_DEFAULTS[prov]?.model || '' });
+    renderRightPanel();
+  });
+  document.getElementById('ai-apikey')?.addEventListener('change', (e) => {
+    store.updateAiConfig({ apiKey: e.target.value });
+    renderRightPanel();
+  });
+  document.getElementById('ai-model')?.addEventListener('change', (e) => store.updateAiConfig({ model: e.target.value }));
+  document.getElementById('ai-endpoint')?.addEventListener('change', (e) => store.updateAiConfig({ apiEndpoint: e.target.value }));
+  document.getElementById('ai-autospeak')?.addEventListener('change', (e) => store.updateAiConfig({ autoSpeak: e.target.checked }));
+  document.getElementById('ai-test-btn')?.addEventListener('click', async () => {
+    const keyEl = document.getElementById('ai-apikey');
+    const modEl = document.getElementById('ai-model');
+    const epEl = document.getElementById('ai-endpoint');
+    if (keyEl) store.updateAiConfig({ apiKey: keyEl.value, model: modEl?.value || store.state.ai.model, apiEndpoint: epEl?.value || '' });
+    await aiEngine.testConnection();
+    renderRightPanel();
+  });
   document.getElementById('bat-var-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { styleVariant: e.target.value } }, true));
-  document.getElementById('map-route-chk')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { showRoute: e.target.checked } }));
+  document.getElementById('map-mode-sel')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { mapMode: e.target.value } }, true));
+  document.getElementById('map-dest-input')?.addEventListener('change', (e) => { store.state.nav.destination = e.target.value; });
+  document.getElementById('map-nav-go')?.addEventListener('click', () => {
+    const val = document.getElementById('map-dest-input')?.value || '';
+    store.state.nav.destination = val;
+    store.openGoogleMaps(val);
+  });
   document.getElementById('yt-cfg-id')?.addEventListener('change', (e) => store.updateWidget(sel.id, { config: { videoId: e.target.value } }, true));
   document.getElementById('note-head')?.addEventListener('input', (e) => store.updateWidget(sel.id, { config: { heading: e.target.value } }));
   document.getElementById('note-body')?.addEventListener('input', (e) => store.updateWidget(sel.id, { config: { body: e.target.value } }));
@@ -8539,7 +9154,18 @@ initGyroscope();
 passthrough.refreshCameras();
 if (!store.state.isNativeAndroid) {
   passthrough.start();
-  visionGesture.start();
+}
+// Run Vision & Object Recognition + stereo target-lock overlay on BOTH Web and Native Android!
+visionGesture.start();
+if (store.state.isNativeAndroid && window.AetherNative?.setVisionEnabled) {
+  try { window.AetherNative.setVisionEnabled(Boolean(store.state.vision.scanning)); } catch (_) {}
+}
+if (store.state.isNativeAndroid && window.AetherNative?.getActiveNotificationsJson) {
+  try {
+    const enabled = Boolean(window.AetherNative.isNotificationAccessEnabled?.());
+    const list = enabled ? JSON.parse(window.AetherNative.getActiveNotificationsJson()) : [];
+    store.syncNativeNotifications(enabled, list);
+  } catch (_) {}
 }
 syncShellState(['*']);
 store.syncNativeOptics();
